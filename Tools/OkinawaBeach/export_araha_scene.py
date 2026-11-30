@@ -37,9 +37,12 @@ TERRAIN = ["ArahaTerrain_SandDry", "ArahaTerrain_SandWet", "ArahaTerrain_SandUnd
            "ArahaTerrain_Lawn"]
 MODULE = 8.0               # 護岸のモジュールの長さ
 STAIRS_EVERY = 15          # 何モジュールおきに階段にするか
-JETTY_HEAD = 10.76         # 突堤の先端のモジュールが進む長さ（直線 4 m ＋半径 7 m の 75° の弧）
-# 突堤（付け根と先端の丸い所の中心、曲がる向き）
-JETTIES = [((128.0, 289.0), (40.0, 278.0), "Jetty_HeadR"), ((-68.0, -318.0), (-125.0, -284.0), "Jetty_HeadL")]
+JETTIES_PATH = os.path.join(TOOL_DIR, "data", "araha_jetties.json")
+JETTY_LEN = 5.0            # 突堤の部品（okinawa/assets/jetty.py）が進む長さ
+# 突堤の部品の曲率（左へ曲がる向きが正）とモデル。右へ曲がるときは左へ曲がるモデルを逆向きに置く
+JETTY_STEPS = (0.0, 1.0 / 40.0, -1.0 / 40.0, 1.0 / 20.0, -1.0 / 20.0, 1.0 / 6.5, -1.0 / 6.5)
+JETTY_MODELS = {0.0: "Jetty_S5", 1.0 / 40.0: "Jetty_B40", 1.0 / 20.0: "Jetty_B20", 1.0 / 6.5: "Jetty_Curl"}
+JETTY_BEAM = 1500          # 部品の並びを探すときに残す候補の数
 # 沖の岩（航空写真で見た位置）と大きさ
 ROCKS = [((-14.0, 150.0), 0.8), ((-47.0, 3.0), 0.75), ((-100.0, -142.0), 0.85)]
 PIER_AT = (36.0, 106.0)    # 浮き桟橋の陸側の端（波打ち際）
@@ -229,21 +232,104 @@ def place_seawall(sc, m, rnd):
     return wall, acc
 
 
+def load_jetties():
+    """突堤ごとの {"centerline": 付け根から先端への中心線, "fills": 内側を埋める山の中心}"""
+    with open(JETTIES_PATH, encoding="utf-8") as f:
+        data = json.load(f)["jetties"]
+    return {k: {"centerline": np.array(v["centerline"], float), "fills": v.get("fills", [])} for k, v in data.items()}
+
+
+def chaikin(pts, passes=3):
+    for _ in range(passes):
+        q = [pts[0]]
+        for a, b in zip(pts[:-1], pts[1:]):
+            q += [0.75 * a + 0.25 * b, 0.25 * a + 0.75 * b]
+        q.append(pts[-1])
+        pts = np.array(q)
+    return pts
+
+
+def arc_points(pos, hd, k, s):
+    """位置 pos [B, 2]・向き hd [B]（ラジアン）から曲率 k で弧長 s [n] 進んだ点 [B, n, 2]"""
+    a = hd[:, None] + k * s[None, :]
+    if abs(k) < 1e-9:
+        d = np.stack([np.cos(hd)[:, None] * s[None, :], np.sin(hd)[:, None] * s[None, :]], -1)
+    else:
+        d = np.stack([np.sin(a) - np.sin(hd)[:, None], np.cos(hd)[:, None] - np.cos(a)], -1) / k
+    return pos[:, None, :] + d
+
+
+def fit_jetty(line):
+    """先端から付け根へ部品をつなぎ、弧長をそろえた中心線との差の二乗和が小さい並びを探す。
+    戻り値は (先端の位置, 付け根へ向かう向き, 曲率の並び, 最大の差 [m])"""
+    trace = AM.resample(chaikin(line[::-1]), 0.25)
+    acc = arc(trace)
+    total = acc[-1]
+    samples = JETTY_LEN * np.arange(1, 7) / 6
+    d0 = trace[3] - trace[0]
+    hd0 = math.atan2(d0[1], d0[0])
+    pos = trace[:1].copy()
+    hd = np.array([hd0])
+    s = np.zeros(1)
+    cost = np.zeros(1)
+    worst = np.zeros(1)
+    history = []
+    best = None
+    while len(pos):
+        cand = []
+        for j, k in enumerate(JETTY_STEPS):
+            pts = arc_points(pos, hd, k, samples)
+            si = s[:, None] + samples[None, :]
+            ref = np.stack([np.interp(np.minimum(si, total), acc, trace[:, 0]),
+                            np.interp(np.minimum(si, total), acc, trace[:, 1])], -1)
+            err = np.hypot(*(pts - ref).transpose(2, 0, 1)) * (si <= total)
+            cand.append((cost + (err ** 2).sum(1), np.maximum(worst, err.max(1)), pts[:, -1], hd + k * JETTY_LEN,
+                         s + JETTY_LEN, np.arange(len(pos)), np.full(len(pos), j)))
+        c_cost, c_worst, c_pos, c_hd, c_s, c_parent, c_step = (np.concatenate(v) for v in zip(*cand))
+        done = c_s >= total
+        if done.any():
+            i = int(np.argmin(np.where(done, c_cost, np.inf)))
+            if best is None or c_cost[i] < best[0]:
+                best = (c_cost[i], c_worst[i], len(history), i)
+        keep = np.flatnonzero(~done)
+        keep = keep[np.argsort(c_cost[keep], kind="stable")[:JETTY_BEAM]]
+        # 段ごとに、候補の親（前の段で残した候補の番号）・部品・残した候補を取っておく
+        history.append((c_parent, c_step, keep))
+        pos, hd, s, cost, worst = c_pos[keep], c_hd[keep], c_s[keep], c_cost[keep], c_worst[keep]
+    _, err, depth, i = best
+    steps = []
+    while True:
+        parent, step, _ = history[depth]
+        steps.append(JETTY_STEPS[step[i]])
+        if depth == 0:
+            break
+        i = int(history[depth - 1][2][parent[i]])
+        depth -= 1
+    return trace[0], float(hd0), steps[::-1], float(err)
+
+
 def place_jetties(sc):
+    """写真から読み取った中心線に、直線・曲がり・巻き込みの部品を先端からつないで合わせる"""
     g = sc.group("Jetty")
-    for root, head, head_model in JETTIES:
-        root = np.array(root)
-        dvec = np.array(head) - root
-        length = float(np.hypot(*dvec))
-        dvec /= length
-        n = max(1, round((length - JETTY_HEAD) / 10.0))
-        # モジュールの -Y を沖の向きに
-        yaw = math.degrees(math.atan2(dvec[0], -dvec[1]))
-        for k in range(n):
-            p = root + dvec * 10.0 * k
-            sc.mesh("Jetty_Straight", g, (p[0], p[1], 0.0), yaw)
-        p = root + dvec * 10.0 * n
-        sc.mesh(head_model, g, (p[0], p[1], 0.0), yaw)
+    for name, jet in load_jetties().items():
+        tip, hd, steps, err = fit_jetty(jet["centerline"])
+        pos = np.array(tip)
+        mounds = [pos.copy()]
+        for k in steps:
+            end = arc_points(pos[None], np.array([hd]), k, np.array([JETTY_LEN]))[0, 0]
+            hd_end = hd + k * JETTY_LEN
+            # 部品は原点から -Y へ進んで左へ曲がる。右へ曲がる区間は終わりの点から逆向きに置く
+            if k >= 0:
+                origin, facing = pos, hd
+            else:
+                origin, facing = end, hd_end + math.pi
+            sc.mesh(JETTY_MODELS[abs(k)], g, (origin[0], origin[1], 0.0), math.degrees(facing + math.pi / 2))
+            pos, hd = end, hd_end
+        mounds.append(pos)
+        mounds += [np.array(p, float) for p in jet["fills"]]
+        for p in mounds:
+            sc.mesh("Jetty_Mound", g, (p[0], p[1], 0.0), 0.0)
+        print(f"  突堤 {name}: 部品 {len(steps)} 個、写真の中心線との差は最大 {err:.2f} m")
 
 
 def shore_frame(m, p):
@@ -271,9 +357,8 @@ def place_sea(sc, m, field, rnd):
     sc.mesh("FloatingPier", g, (p[0], p[1], 0.0), yaw + 90.0)
     # ネット（波打ち際から沖へ離した線を、両端の突堤の先までつなぐ）
     line = AM.offset_line(m.water, NET_OFFSET, step=2.0, passes=200)
-    heads = []
-    for root, head, _ in JETTIES:
-        heads.append(np.array(head))
+    # 両端は突堤のいちばん沖（西）の点
+    heads = [jet["centerline"][int(np.argmin(jet["centerline"][:, 0]))] for jet in load_jetties().values()]
     south, north = sorted(heads, key=lambda h: h[1])
     keep = (line[:, 1] > south[1] + 25.0) & (line[:, 1] < north[1] - 25.0)
     line = line[keep]
