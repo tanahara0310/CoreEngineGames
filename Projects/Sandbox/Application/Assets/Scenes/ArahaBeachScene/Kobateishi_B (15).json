@@ -1,0 +1,45 @@
+{
+    "active": true,
+    "components": [
+        {
+            "enabled": true,
+            "parameters": {
+                "parent": {
+                    "comp": "Transform",
+                    "ref": "12fe7d5a2391e726"
+                },
+                "rotate": [
+                    0.0,
+                    -3.338523,
+                    0.0
+                ],
+                "scale": [
+                    0.86,
+                    0.86,
+                    0.86
+                ],
+                "translate": [
+                    -31.62,
+                    2.5,
+                    -336.62
+                ]
+            },
+            "type": "Transform"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "blendMode": 0,
+                "model": {
+                    "guid": "0c374e99-4c31-593e-a26f-2615a805808e",
+                    "path": "Application/Assets/Models/Okinawa/Kobateishi_B/Kobateishi_B.gltf"
+                },
+                "texture": null
+            },
+            "type": "MeshRenderer"
+        }
+    ],
+    "id": "f8982f7a46696a24",
+    "name": "Kobateishi_B (15)",
+    "order": 455
+}

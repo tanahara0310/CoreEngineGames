@@ -156,7 +156,7 @@ def my_material():
 | モジュール | バリエーション | 原点・置き方 |
 |---|---|---|
 | `araha_island` | ArahaIsland（沖のアラハ島。3 つの石灰岩の塊、長さ約 22 m） | 島の中心の真下。z=0 が平均水面、海底は z=-2.2 |
-| `jetty` | Jetty_Straight（直線 10 m）, Jetty_HeadR / Jetty_HeadL（+X / -X へ 75° 曲がる鉤形の先端） | 陸側の端の天端の中心の真下。z=0 が平均水面、天端 z=+2.0。-Y（海側）へ伸びる。Straight は y-10 ごとにつなぐ |
+| `jetty` | Jetty_S5（直線 5 m）, Jetty_B40 / Jetty_B20（半径 40 m / 20 m で左へ曲がる 5 m）, Jetty_Curl（半径 6.5 m で左へ巻く 5 m。先端の渦巻き）, Jetty_Mound（先端・付け根・巻いた内側を埋める石の山） | 始まりの端の天端の中心の真下。z=0 が平均水面、天端 z=+2.0。-Y へ 5 m 伸び、曲がる部品は +X（左）へ曲がる。右へ曲がる所は左の部品を逆向きに置く（終わりの端を原点にして 180° 回す）。つなぎ目の 0.8 m の帯の石はどの部品も同じ並びで (0, 0) について点対称なので、どちら向きにつないでも石が続く。Jetty_Mound は山の中心の真下 |
 | `seawall` | Seawall_Straight, Seawall_Stairs（中央に幅 3 m の階段） | z=0 が遊歩道の舗装面、y=0 が護岸の天端の前の線、浜の砂は z=-0.9。X 方向に 8 m で、x+8 ごとにつなぐ |
 | `lifeguard` | LifeguardTower（水色の監視小屋・手すり・旗竿・浮き輪） | seawall と同じ基準（z=0 が舗装面、y=0 が護岸の線）。台は -Y へ 3.2 m 張り出す |
 | `swim_net` | SwimNet（浮きのロープとハブクラゲ防止ネット、10 m）, FloatingPier（白いキューブフロートの浮き桟橋 12 m × 2.5 m、+X の端にはしご）, FloatingPier_Walk（はしごの無い通路用） | z=0 が平均水面。SwimNet は x+10 ごと、FloatingPier_Walk は x+12 ごとにつなぐ |
@@ -179,8 +179,10 @@ def my_material():
 - `araha_path`: 地図の歩道の線のうち、公園の中で遊歩道から離れ、施設の範囲（`araha_map.PARK_FACILITIES`）にかからない部分を幅 2.6 m の帯にして芝生の少し上に敷く。テクスチャは 8 m 周期のタイルで、地形と同じく `after_export` で書き出し直す。`araha_terrain` と同じく `build.py` の一覧には入れていないので、名前を指定してビルドする
 - `fetch_araha_town.py`（Blender 不要）: まわりの街（約 5.7 km × 8 km）の建物・道路・土地の使い方・海岸線を OpenStreetMap から、標高を国土地理院の標高タイル（DEM10B）から取り、`data/araha_town.json` と `data/araha_dem.npz`（10 m 格子）に書く。標高は国土地理院の標高タイルを加工したもの
 - `build_araha_town.py`（Blender 不要）: まわりの街のモデルを書き出す（下の「まわりの街」）
-- `export_araha_scene.py`（Blender 不要）: Sandbox の `ArahaBeachScene` を書き出す。護岸は地図の浜の陸側の縁に 8 m ずつ、突堤は両端の鉤の形に合わせて直線＋先端、沖の岩・浮き桟橋・ネット・ヤシ並木・海賊船の遊具などを置く。公園の施設は `araha_map.PARK_FACILITIES` の位置と向き（航空写真と地図で合わせた）に置き、木は航空写真で見た植栽の区域ごとに間隔を空けて散らす（園路・施設・遊歩道を避ける）。太陽・水面・見た目の設定は OkinawaBeachScene のものを使う。まわりの街（`ArahaTown_Ground` と `ArahaTown_Block_*`）はシーンの最後に原点へ置く
+- `export_araha_scene.py`（Blender 不要）: Sandbox の `ArahaBeachScene` を書き出す。護岸は地図の浜の陸側の縁に 8 m ずつ、突堤は `data/araha_jetties.json` の中心線に部品を先端からつなぎ（曲がり方の並びはビームサーチで中心線から離れないものを選ぶ）、先端・付け根・巻いた内側に石の山を置く。沖の岩・浮き桟橋・ネット・海賊船の遊具なども置く。公園の施設は `araha_map.PARK_FACILITIES` の位置と向き（航空写真と地図で合わせた）に置き、木とヤシは `data/araha_trees.json` の位置に置く（冠の大きさで木の種類と大きさを選び、幹は園路から 2 m 離す。護岸から 6 m 以内の木と、野外ステージの広場を除く施設の中の点は置かない。ヤシは護岸から 5.8 m 以上離す）。太陽・水面・見た目の設定は OkinawaBeachScene のものを使う。まわりの街（`ArahaTown_Ground` と `ArahaTown_Block_*`）はシーンの最後に原点へ置く
   その後ろにプレイヤー（OkinawaBeachScene の Player・PlayerModel が雛形）・Explorer と操作の表示・設定の画面の UI を置き、MainCamera に広域カメラ（`ArahaFlyCamera`）を付ける。`PlayerColliders.json` は書き出し直しても残す
+- `trace_araha_trees.py`（Blender 不要）: 国土地理院の航空写真から公園の木の位置と冠の大きさを読み取り、`data/araha_trees.json`（[x, y, 冠の半径 [m], tree か palm]）に書く。大きな冠は電子国土基本図（オルソ画像）の暗い緑の塊の中心、今の冠の大きさは全国最新写真（シームレス）の葉の塊で測り、大きな冠に入らない周りより暗い緑の点を小さな木として足す。護岸から 3.5〜12.5 m の小さな点はヤシにする。写真のタイルは `%LOCALAPPDATA%/OkinawaBeach/gsi_tiles` に取っておく（初回は 10 分ほどかかる）
+- `data/araha_jetties.json`: 航空写真からなぞった突堤の中心線（付け根から先端）と、巻いた内側を埋める石の山の位置。手で直す
 - `bake_araha_walk.py`（Blender 不要）: `ArahaBeachScene` をプレイヤーが歩くためのデータを作る。浜と公園の高さの表（1 m 格子）・街の高さの表（4 m 格子）・街の建物の輪郭（`build_araha_town.town_buildings` と同じ建物）を `Data/ArahaBeach` へ、物の箱を `PlayerColliders.json` へ書く。`export_araha_scene.py` の後に流す
 
 #### まわりの街（C 群）
@@ -198,7 +200,7 @@ def my_material():
 - 外壁の色は建物ごとに種類の候補から選び、タイルの位置も建物ごとにずらす
 - 浜から 2.6 km より遠い 45 m² 未満の建物は作らない
 - 地形の `ArahaTerrain_Lawn` は公園の中と護岸の線から 12 m までだけになった（その外は `ArahaTown_Ground`）
-- 地図データは © OpenStreetMap contributors（ODbL 1.0）、標高は国土地理院の標高タイルを加工したもの
+- 地図データは © OpenStreetMap contributors（ODbL 1.0）、標高は国土地理院の標高タイルを加工したもの。突堤の形と木の位置は国土地理院の航空写真（電子国土基本図（オルソ画像）・全国最新写真（シームレス））を加工したもの
 
 ### 海の中・リーフ地形
 

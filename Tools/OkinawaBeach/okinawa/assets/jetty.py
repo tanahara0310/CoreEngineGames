@@ -1,12 +1,16 @@
-"""アラハビーチの両端の突堤（丸い大石を積んだ捨て石の堤、3 バリエーション）
+"""アラハビーチの両端の突堤（丸い大石を積んだ捨て石の堤）をつないで作る部品
 
 断面は天端の幅 3.2 m（z=+2.0）、勾配 1:1.4 の斜面が海底（z=-2.2）まで下がる台形。
 中の芯（暗い砕石の面）の上に、0.9〜1.6 m の丸みのある石を 1 個ずつ並べる。
 
-座標: z=0 が平均水面。堤は陸側から海側（-Y）へ伸びる。原点はモジュールの陸側の端の天端の中心の真下。
-  Jetty_Straight: 直線 10 m（y=0..-10）。次のモジュールを y-10 に置けば石の並びが続く
-  Jetty_HeadR    : 先端。4 m まっすぐ進んでから +X へ 75° 曲がり、丸く終わる（鉤形）
-  Jetty_HeadL    : 先端。-X へ曲がる（HeadR の左右反対）
+座標: z=0 が平均水面。曲がる部品の原点は始まりの天端の中心の真下で、-Y へ 5 m 進みながら +X（進む向きの左）へ曲がる。
+  Jetty_S5   : 直線 5 m
+  Jetty_B40  : 半径 40 m で左へ曲がる 5 m
+  Jetty_B20  : 半径 20 m で左へ曲がる 5 m
+  Jetty_Curl : 半径 6.5 m で左へ曲がる 5 m（先端の巻き込み）
+  Jetty_Mound: 丸い石の山。原点は山の中心の真下（堤の端をふさぐ・巻き込みの内側を埋める）
+右へ曲がるときは左へ曲がる部品を逆向きに置く（その区間の終わりの点に原点を置き、進む向きの逆へ向ける）。
+つなぎ目の前後 SEAM [m] の石はどの部品でも同じ並びで、原点について点対称にしてある。
 """
 import math
 import random
@@ -25,7 +29,13 @@ CREST_HALF = 1.6
 SLOPE = 1.4
 SEABED = -2.2
 STONE_MIN_Z = -1.7
-STRAIGHT_LEN = 10.0
+MODULE_LEN = 5.0
+CURL_R = 6.5
+SEAM = 0.8
+REACH = CREST_HALF + (CREST - SEABED) * SLOPE + 0.5          # 芯の端までの横の距離
+STONE_REACH = CREST_HALF + (CREST - STONE_MIN_Z) * SLOPE     # 石を置く横の範囲
+SPACING = 0.92 / 2.5                                         # 石の中心どうしの間隔 = SPACING × (大きさの和)
+MODULES = {"Jetty_S5": 0.0, "Jetty_B40": 1.0 / 40.0, "Jetty_B20": 1.0 / 20.0, "Jetty_Curl": 1.0 / CURL_R}
 
 
 def _preview_extra(objs):
@@ -34,7 +44,7 @@ def _preview_extra(objs):
     cam.data.lens = 32
     mn, mx = C.bounds(objs)
     tgt = Vector(((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, 0.5))
-    cam.location = tgt + Vector((-14.0, -26.0, 13.0))
+    cam.location = tgt + Vector((-14.0, -30.0, 16.0))
     C.look_at(cam, tgt)
 
 
@@ -44,25 +54,20 @@ PREVIEW = dict(extra=_preview_extra, spacing=1.15)
 # ---------------------------------------------------------------------------
 # 中心線と高さ
 # ---------------------------------------------------------------------------
-def centerline_head(side):
-    """先端の中心線（y=0 から -Y へ 4 m、その後 side 側へ 75° 曲がる）"""
-    pts = [Vector((0.0, -t, 0.0)) for t in np.linspace(0.0, 4.0, 9)]
-    R = 7.0
-    for th in np.linspace(0.0, math.radians(75), 24)[1:]:
-        pts.append(Vector((side * (R - R * math.cos(th)), -4.0 - R * math.sin(th), 0.0)))
-    return pts
+def frame(k, s):
+    """曲率 k の中心線の、弧長 s の点 (cx, cy) と左向きの法線 (nx, ny)"""
+    s = np.asarray(s, float)
+    th = -math.pi / 2 + k * s
+    if abs(k) < 1e-9:
+        cx, cy = np.zeros_like(s), -s
+    else:
+        cx, cy = (np.sin(th) + 1.0) / k, -np.cos(th) / k
+    return cx, cy, -np.sin(th), np.cos(th)
 
 
-def _dist_polyline(px, py, pts):
-    """平面上の点群 (px, py) から折れ線までの距離"""
-    d = np.full(px.shape, 1e9)
-    for a, b in zip(pts[:-1], pts[1:]):
-        ax, ay, bx, by = a.x, a.y, b.x, b.y
-        vx, vy = bx - ax, by - ay
-        L2 = vx * vx + vy * vy
-        t = np.clip(((px - ax) * vx + (py - ay) * vy) / L2, 0.0, 1.0)
-        d = np.minimum(d, np.hypot(px - (ax + t * vx), py - (ay + t * vy)))
-    return d
+def to_world(k, s, t):
+    cx, cy, nx, ny = frame(k, s)
+    return cx + t * nx, cy + t * ny
 
 
 def height_from_dist(d):
@@ -73,45 +78,32 @@ def height_from_dist(d):
     return np.maximum(CREST - soft / SLOPE, SEABED - 0.2)
 
 
-class Field:
-    """平面の (x, y) → 高さ・法線"""
+def slope_normal(d, nx, ny, e=0.05):
+    """中心線からの距離 d の面の法線。(nx, ny) は中心線から離れる向き"""
+    g = float(height_from_dist(d + e) - height_from_dist(max(d - e, 0.0))) / (2 * e)
+    return Vector((-g * nx, -g * ny, 1.0)).normalized()
 
-    def __init__(self, dist_fn):
-        self.dist = dist_fn
 
-    def h(self, x, y):
-        return height_from_dist(self.dist(np.asarray(x, float), np.asarray(y, float)))
-
-    def normal(self, x, y, e=0.05):
-        hx = (self.h(x + e, y) - self.h(x - e, y)) / (2 * e)
-        hy = (self.h(x, y + e) - self.h(x, y - e)) / (2 * e)
-        n = Vector((-float(hx), -float(hy), 1.0))
-        return n.normalized()
+def inner_limit(k, reach, frac):
+    """曲がりの内側（+t）で芯や石を置く範囲。半径の frac 倍で切って、内側で折り返さないようにする"""
+    return reach if k <= 0 else min(reach, frac / k)
 
 
 # ---------------------------------------------------------------------------
 # 芯（高さの格子）
 # ---------------------------------------------------------------------------
-def core_mesh(name, field, x0, x1, y0, y1, step=0.3, inset=0.35):
-    nx = int(round((x1 - x0) / step)) + 1
-    ny = int(round((y1 - y0) / step)) + 1
-    xs = np.linspace(x0, x1, nx)
-    ys = np.linspace(y0, y1, ny)
-    X, Y = np.meshgrid(xs, ys)
-    H = field.h(X, Y)
-    floor = SEABED - 0.2
-    Z = np.where(H > floor + 1e-3, H - inset, floor)
-    verts = [(float(X[j, i]), float(Y[j, i]), float(Z[j, i])) for j in range(ny) for i in range(nx)]
+def _grid_object(name, X, Y, Z, floor, flip):
+    nt, ns = Z.shape[1], Z.shape[0]
+    verts = [(float(X[j, i]), float(Y[j, i]), float(Z[j, i])) for j in range(ns) for i in range(nt)]
     faces = []
-    for j in range(ny - 1):
-        for i in range(nx - 1):
-            a = j * nx + i
-            q = (a, a + 1, a + nx + 1, a + nx)
+    for j in range(ns - 1):
+        for i in range(nt - 1):
+            a = j * nt + i
+            q = (a, a + nt, a + nt + 1, a + 1) if flip else (a, a + 1, a + nt + 1, a + nt)
             if all(Z.flat[v] <= floor + 1e-3 for v in q):
                 continue
             faces.append(q)
     obj = C.mesh_object(name, verts, faces)
-    # 使われない頂点を消す
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
@@ -120,6 +112,28 @@ def core_mesh(name, field, x0, x1, y0, y1, step=0.3, inset=0.35):
     C.set_smooth(obj, True)
     T.set_attr(obj, "StoneId", lambda co, n: (0.5, 0.5, 1.0))
     return obj
+
+
+def core_module(name, k, length=MODULE_LEN, step=0.25, inset=0.35):
+    """曲がる部品の芯。弧長 s と横の距離 t の格子を中心線に沿って曲げる"""
+    t_hi = inner_limit(k, REACH, 0.85)
+    ts = np.linspace(-REACH, t_hi, int(round((t_hi + REACH) / step)) + 1)
+    ss = np.linspace(0.0, length, int(round(length / step)) + 1)
+    Tt, S = np.meshgrid(ts, ss)
+    X, Y = to_world(k, S, Tt)
+    H = height_from_dist(np.abs(Tt))
+    floor = SEABED - 0.2
+    Z = np.where(H > floor + 1e-3, H - inset, floor)
+    return _grid_object(name, X, Y, Z, floor, flip=True)
+
+
+def core_mound(name, step=0.3, inset=0.35):
+    xs = np.linspace(-REACH, REACH, int(round(2 * REACH / step)) + 1)
+    X, Y = np.meshgrid(xs, xs)
+    H = height_from_dist(np.hypot(X, Y))
+    floor = SEABED - 0.2
+    Z = np.where(H > floor + 1e-3, H - inset, floor)
+    return _grid_object(name, X, Y, Z, floor, flip=False)
 
 
 # ---------------------------------------------------------------------------
@@ -157,46 +171,92 @@ def stone_library(rnd, count=10):
     return lib
 
 
-def sample_stones(rnd, field, x0, x1, y0, y1, period_y=None, r_min=0.92, tries=9000):
-    """平面のダーツ投げで石の中心を決める。period_y を渡すと Y 方向に周期的な間隔で判定する"""
+def stone_look(rnd, size):
+    """石 1 個の形と向き（原形の番号・Z まわりの角度・傾き・大きさ・色の乱数 2 つ）"""
+    return (rnd.randrange(10), rnd.uniform(0, math.tau), rnd.uniform(-0.25, 0.25), size * rnd.uniform(0.95, 1.05),
+            rnd.random(), rnd.random())
+
+
+def seam_stones(rnd, tries=5000):
+    """つなぎ目の前後の石 [(s, t, 大きさ, 見た目)]。s は -SEAM..SEAM で、(s, t) と (-s, -t) が対になる"""
     pts = []
+
+    def free(s, t, size):
+        return all((s - q[0]) ** 2 + (t - q[1]) ** 2 >= (SPACING * (size + q[2])) ** 2 for q in pts)
+
     for _ in range(tries):
-        x = rnd.uniform(x0, x1)
-        y = rnd.uniform(y0, y1)
-        z = float(field.h(x, y))
-        if z < STONE_MIN_Z:
-            continue
+        s = rnd.uniform(0.0, SEAM)
+        t = rnd.uniform(-STONE_REACH, STONE_REACH)
         size = rnd.uniform(0.9, 1.6)
-        ok = True
-        for (px, py, ps) in pts:
-            dy = y - py
-            if period_y:
-                dy -= period_y * round(dy / period_y)
-            if (x - px) ** 2 + dy ** 2 < (r_min * (size + ps) / 2.5) ** 2:
-                ok = False
-                break
-        if ok:
-            pts.append((x, y, size))
+        if 4 * (s * s + t * t) < (SPACING * 2 * size) ** 2:
+            continue
+        if not free(s, t, size) or not free(-s, -t, size):
+            continue
+        pts.append((s, t, size, stone_look(rnd, size)))
+        pts.append((-s, -t, size, stone_look(rnd, size)))
     return pts
 
 
-def place_stones(prefix, rnd, lib, field, pts):
+def module_stones(rnd, k, seam, length=MODULE_LEN, tries=16000):
+    """曲がる部品の石 [(x, y, z, 法線, 見た目)]。端の SEAM はつなぎ目の石、間は平面の間隔で詰める"""
+    t_hi = inner_limit(k, STONE_REACH, 0.75)
+    items = []
+    for s, t, size, look in seam:
+        if t > t_hi:
+            continue
+        s = s if s >= 0.0 else s + length
+        x, y = to_world(k, s, t)
+        items.append((float(x), float(y), s, t, size, look))
+    for _ in range(tries):
+        s = rnd.uniform(SEAM, length - SEAM)
+        t = rnd.uniform(-STONE_REACH, t_hi)
+        size = rnd.uniform(0.9, 1.6)
+        x, y = (float(v) for v in to_world(k, s, t))
+        if any((x - q[0]) ** 2 + (y - q[1]) ** 2 < (SPACING * (size + q[4])) ** 2 for q in items):
+            continue
+        items.append((x, y, s, t, size, stone_look(rnd, size)))
+    out = []
+    for x, y, s, t, size, look in items:
+        _, _, nx, ny = frame(k, s)
+        sign = 1.0 if t >= 0 else -1.0
+        n = slope_normal(abs(t), sign * float(nx), sign * float(ny))
+        out.append((x, y, float(height_from_dist(abs(t))), n, look))
+    return out
+
+
+def mound_stones(rnd, tries=12000):
+    """丸い山の石。平面のダーツ投げ"""
+    items = []
+    for _ in range(tries):
+        r = math.sqrt(rnd.random()) * STONE_REACH
+        a = rnd.uniform(0, math.tau)
+        x, y = r * math.cos(a), r * math.sin(a)
+        size = rnd.uniform(0.9, 1.6)
+        if any((x - q[0]) ** 2 + (y - q[1]) ** 2 < (SPACING * (size + q[2])) ** 2 for q in items):
+            continue
+        items.append((x, y, size, stone_look(rnd, size)))
+    out = []
+    for x, y, size, look in items:
+        d = math.hypot(x, y)
+        n = slope_normal(d, x / d, y / d) if d > 1e-6 else Vector((0, 0, 1))
+        out.append((x, y, float(height_from_dist(d)), n, look))
+    return out
+
+
+def place_stones(prefix, lib, items):
     objs = []
-    for i, (x, y, size) in enumerate(pts):
-        z = float(field.h(x, y))
-        n = field.normal(x, y)
+    for i, (x, y, z, n, (proto, spin, tilt, s, r1, r2)) in enumerate(items):
+        size = s
         up = (n * 0.7 + Vector((0, 0, 0.3))).normalized()
-        src = rnd.choice(lib)
+        src = lib[proto]
         o = src.copy()
         o.data = src.data.copy()
         C.link_object(o)
-        rot = up.to_track_quat("Z", "Y").to_matrix().to_4x4() @ Matrix.Rotation(rnd.uniform(0, math.tau), 4, "Z") \
-            @ Matrix.Rotation(rnd.uniform(-0.25, 0.25), 4, "X")
-        s = size * rnd.uniform(0.95, 1.05)
+        rot = up.to_track_quat("Z", "Y").to_matrix().to_4x4() @ Matrix.Rotation(spin, 4, "Z") \
+            @ Matrix.Rotation(tilt, 4, "X")
         # 芯にめり込ませ、上 6 割ほどが出る
         c = Vector((x, y, z)) - up * (0.06 * size)
-        o.matrix_world = Matrix.Translation(c) @ rot @ Matrix.Diagonal((s, s, s, 1.0))
-        r1, r2 = rnd.random(), rnd.random()
+        o.matrix_world = Matrix.Translation(c) @ rot @ Matrix.Diagonal((size, size, size, 1.0))
         T.set_attr(o, "StoneId", lambda co, nn, r1=r1, r2=r2: (r1, r2, 0.0))
         o.name = f"{prefix}_s{i}"
         objs.append(o)
@@ -273,47 +333,23 @@ def core_material(name, res=512):
 # ---------------------------------------------------------------------------
 # バリエーション
 # ---------------------------------------------------------------------------
-def straight(name, seed):
-    rnd = random.Random(seed)
-    field = Field(lambda x, y: np.abs(x))
-    w = CREST_HALF + (CREST - SEABED) * SLOPE + 0.5
-    core = core_mesh(f"{name}_core", field, -w, w, -STRAIGHT_LEN, 0.0)
-    lib = stone_library(rnd)
-    pts = sample_stones(rnd, field, -w, w, -STRAIGHT_LEN, 0.0, period_y=STRAIGHT_LEN)
-    stones = place_stones(name, rnd, lib, field, pts)
-    import bpy
-    for o in lib:
-        bpy.data.objects.remove(o, do_unlink=True)
-    return [core] + stones
-
-
-def head(name, side, seed):
-    rnd = random.Random(seed)
-    pts_c = centerline_head(side)
-    field = Field(lambda x, y: _dist_polyline(x, y, pts_c))
-    w = CREST_HALF + (CREST - SEABED) * SLOPE + 0.5
-    xs = [p.x for p in pts_c]
-    ys = [p.y for p in pts_c]
-    x0, x1 = min(xs) - w, max(xs) + w
-    y0, y1 = min(ys) - w, 0.0
-    core = core_mesh(f"{name}_core", field, x0, x1, y0, y1)
-    lib = stone_library(rnd)
-    pts = sample_stones(rnd, field, x0, x1, y0, y1, tries=16000)
-    stones = place_stones(name, rnd, lib, field, pts)
-    import bpy
-    for o in lib:
-        bpy.data.objects.remove(o, do_unlink=True)
-    return [core] + stones
-
-
 def build():
+    import bpy
+    lib = stone_library(random.Random(31))
+    seam = seam_stones(random.Random(7))
+    parts = {}
+    for i, (vname, k) in enumerate(MODULES.items()):
+        tag = vname.split("_")[1]
+        items = module_stones(random.Random(101 + i), k, seam)
+        parts[vname] = (tag, [core_module(f"Jt{tag}_core", k)] + place_stones(f"Jt{tag}", lib, items))
+    parts["Jetty_Mound"] = ("Mound", [core_mound("JtMound_core")] +
+                            place_stones("JtMound", lib, mound_stones(random.Random(211))))
+    for o in lib:
+        bpy.data.objects.remove(o, do_unlink=True)
     out = {}
-    for vname, fn, mname in (("Jetty_Straight", lambda: straight("JtS", 31), "JettyStoneS"),
-                             ("Jetty_HeadR", lambda: head("JtR", 1, 47), "JettyStoneR"),
-                             ("Jetty_HeadL", lambda: head("JtL", -1, 53), "JettyStoneL")):
-        objs = fn()
-        mat = stone_material(mname)
-        cmat = core_material(mname + "Core")
+    for vname, (tag, objs) in parts.items():
+        mat = stone_material(f"JettyStone{tag}")
+        cmat = core_material(f"JettyStone{tag}Core")
         for o in objs:
             C.assign(o, cmat if o.name.endswith("_core") else mat)
         out[vname] = objs

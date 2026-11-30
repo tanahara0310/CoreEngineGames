@@ -1,0 +1,45 @@
+{
+    "active": true,
+    "components": [
+        {
+            "enabled": true,
+            "parameters": {
+                "parent": {
+                    "comp": "Transform",
+                    "ref": "dc171e168f36e7bb"
+                },
+                "rotate": [
+                    0.0,
+                    -4.439462,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ],
+                "translate": [
+                    59.79986,
+                    0.0,
+                    287.05765
+                ]
+            },
+            "type": "Transform"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "blendMode": 0,
+                "model": {
+                    "guid": "2a16fba1-ea67-59bd-96b9-e92e17ffbed7",
+                    "path": "Application/Assets/Models/Okinawa/Jetty_B20/Jetty_B20.gltf"
+                },
+                "texture": null
+            },
+            "type": "MeshRenderer"
+        }
+    ],
+    "id": "cf369f7c5ccb4a5d",
+    "name": "Jetty_B20 (2)",
+    "order": 92
+}
