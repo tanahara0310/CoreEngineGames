@@ -1,0 +1,45 @@
+{
+    "active": true,
+    "components": [
+        {
+            "enabled": true,
+            "parameters": {
+                "parent": {
+                    "comp": "Transform",
+                    "ref": "dc171e168f36e7bb"
+                },
+                "rotate": [
+                    0.0,
+                    -7.0119987,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ],
+                "translate": [
+                    -92.600235,
+                    0.0,
+                    -305.12094
+                ]
+            },
+            "type": "Transform"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "blendMode": 0,
+                "model": {
+                    "guid": "a796668c-3b38-57cf-9b7e-78c226c23905",
+                    "path": "Application/Assets/Models/Okinawa/Jetty_S5/Jetty_S5.gltf"
+                },
+                "texture": null
+            },
+            "type": "MeshRenderer"
+        }
+    ],
+    "id": "aa2f3c74bb398602",
+    "name": "Jetty_S5 (5)",
+    "order": 128
+}

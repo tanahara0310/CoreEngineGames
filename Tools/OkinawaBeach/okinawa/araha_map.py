@@ -181,12 +181,14 @@ def dist(px, py, pts):
     return d
 
 
-def in_facility(px, py, margin=0.0):
-    """公園の施設の範囲（PARK_FACILITIES）に入る点"""
+def in_facility(px, py, margin=0.0, skip=()):
+    """公園の施設の範囲（PARK_FACILITIES。skip の名前は除く）に入る点"""
     px = np.asarray(px, float)
     py = np.asarray(py, float)
     res = np.zeros(np.shape(px), bool)
-    for (cx, cy), az, ext in PARK_FACILITIES.values():
+    for name, ((cx, cy), az, ext) in PARK_FACILITIES.items():
+        if name in skip:
+            continue
         dx, dy = px - cx, py - cy
         if np.isscalar(ext):
             res |= np.hypot(dx, dy) < ext + margin

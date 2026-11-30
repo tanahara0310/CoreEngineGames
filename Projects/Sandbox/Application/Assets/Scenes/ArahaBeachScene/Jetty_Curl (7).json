@@ -1,0 +1,45 @@
+{
+    "active": true,
+    "components": [
+        {
+            "enabled": true,
+            "parameters": {
+                "parent": {
+                    "comp": "Transform",
+                    "ref": "dc171e168f36e7bb"
+                },
+                "rotate": [
+                    0.0,
+                    -6.473537,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ],
+                "translate": [
+                    -130.86385,
+                    0.0,
+                    -285.66147
+                ]
+            },
+            "type": "Transform"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "blendMode": 0,
+                "model": {
+                    "guid": "c8ab45cc-461d-50e5-a8a2-aab6b4079cf2",
+                    "path": "Application/Assets/Models/Okinawa/Jetty_Curl/Jetty_Curl.gltf"
+                },
+                "texture": null
+            },
+            "type": "MeshRenderer"
+        }
+    ],
+    "id": "df11cda896e3c866",
+    "name": "Jetty_Curl (7)",
+    "order": 119
+}

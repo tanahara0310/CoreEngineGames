@@ -57,22 +57,16 @@ BBQ_ORIGIN = (8.0, -128.0)             # バーベキューの屋根の並びの
 BBQ_AZ = 18.0                          # 並びの向き（海岸に沿う方位）
 GAZEBOS = [(88.7, -187.7), (85.8, -181.7)]  # 傘形の東屋（地図の位置）
 PERGOLA_AT = (0.2, 0.36, 0.55, 0.72)   # 格子屋根の東屋を置く、遊歩道から 15 m 陸側の線の位置（南端からの割合）
-# 植栽の区域: (x0, x1, y0, y1)、木どうしの間隔 [m]、樹種の重み
-TREE_ZONES = [
-    ((95.0, 160.0, 120.0, 285.0), 7.0,
-     {"Terihaboku": 3, "Fukugi": 2.5, "Kobateishi_A": 1.5, "Kobateishi_B": 1, "Gajumaru": 1.5, "Hououboku": 1}),
-    ((50.0, 105.0, -45.0, 42.0), 13.0,
-     {"Gajumaru": 1, "Hououboku": 1.5, "Kobateishi_A": 2, "Kobateishi_B": 1, "Terihaboku": 1}),
-    ((25.0, 85.0, -100.0, -45.0), 15.0, {"Kobateishi_A": 2, "Terihaboku": 1, "Hououboku": 1}),
-    ((30.0, 80.0, -172.0, -120.0), 6.5, {"Gajumaru": 3, "Terihaboku": 2, "Fukugi": 1.5}),
-    ((-5.0, 32.0, -180.0, -122.0), 11.0, {"Kobateishi_A": 2, "Kobateishi_B": 1.5, "Terihaboku": 1}),
-    ((-40.0, 100.0, -265.0, -175.0), 12.0,
-     {"Kobateishi_A": 1.5, "Terihaboku": 1.5, "Hououboku": 1, "Gajumaru": 1, "Fukugi": 1}),
-    ((-60.0, -15.0, -335.0, -262.0), 8.0, {"Fukugi": 2, "Terihaboku": 1.5}),
-]
-COURT_ROW = 9.0                        # コートの東の縁に沿った並木の間隔
-FEATURE_TREES = [((78.0, 25.0), "Gajumaru", 1.15)]   # 航空写真で目立つ大木
-SOTETSU = [(36.0, -100.0), (53.0, -101.0), (84.0, 15.0), (99.0, 2.0), (70.0, 47.0), (-8.0, -205.0), (-6.0, -222.0)]
+TREES_PATH = os.path.join(TOOL_DIR, "data", "araha_trees.json")
+# 冠の半径の下限ごとの樹種の候補（trace_araha_trees.py が航空写真から読み取った冠の大きさで選ぶ）
+TREE_SPECIES = [(5.0, ("Gajumaru",)), (3.8, ("Kobateishi_A", "Hououboku", "Terihaboku")),
+                (2.4, ("Terihaboku", "Kobateishi_B", "Kobateishi_A")), (0.0, ("Fukugi", "Fukugi", "Kobateishi_B"))]
+TREE_SCALE = (0.7, 1.3)                # 冠の大きさに合わせる倍率の範囲
+TREE_WALL_CLEAR = 6.0                  # 遊歩道（護岸から約 5 m）に木を立てない
+PALM_WALL_CLEAR = 5.8                  # ヤシを護岸からこれより近ければ陸側へ寄せる
+FOOTWAY_CLEAR = 2.0                    # 園路の中心線から幹までの距離
+TREE_GAP = 1.5                         # 幹どうしの最小の間隔
+TREE_OK_FACILITIES = ("ArahaAmphitheater_Plaza",)   # 木が立つ施設（舗装の広場）
 CROWN = {"Gajumaru": 6.0, "Kobateishi_A": 4.5, "Kobateishi_B": 3.0, "Fukugi": 1.8, "Terihaboku": 4.0,
          "Hououboku": 5.5}           # 樹冠の半径 [m]
 SUN_DIR = (0.663, -0.643, 0.383)        # 光の進む向き（エンジンの座標）。西南西の高さ 40°
@@ -499,77 +493,80 @@ def place_facilities(sc, m, rnd):
     return keep
 
 
+def load_trees():
+    """航空写真から読み取った木 [(x, y, 冠の半径, "tree" | "palm")]"""
+    with open(TREES_PATH, encoding="utf-8") as f:
+        return [tuple(t) for t in json.load(f)["trees"]]
+
+
+def tree_species(r, rnd):
+    for r_min, models in TREE_SPECIES:
+        if r >= r_min:
+            return rnd.choice(models)
+    return TREE_SPECIES[-1][1][0]
+
+
+def push_away(p, line, clear):
+    """折れ線 line から clear [m] より近い点 p を、いちばん近い点から離す向きへ押し出す"""
+    d = np.hypot(line[:, 0] - p[0], line[:, 1] - p[1])
+    i = int(np.argmin(d))
+    if d[i] >= clear:
+        return p
+    v = p - line[i]
+    if np.hypot(*v) < 1e-6:
+        t = line[min(i + 1, len(line) - 1)] - line[max(i - 1, 0)]
+        v = np.array([-t[1], t[0]])
+    return line[i] + v / np.hypot(*v) * clear
+
+
 def place_trees(sc, m, rnd, keep):
-    """植栽の区域ごとに間隔を空けて公園の木を散らす"""
+    """航空写真から読み取った位置に公園の木とヤシ並木を立てる。木は冠の大きさで樹種と倍率を決める。
+    園路に掛かる幹は脇へ寄せ、遊歩道・施設・遊具に掛かるものは置かない"""
     g = sc.group("ParkTrees")
-    data = json.load(open(AM.MAP_PATH, encoding="utf-8"))
-    park = np.array(data["park"]["points"], float)
+    pg = "Vegetation"          # place_vegetation が作った組
     paths = AM.park_footways(m)
-    placed = []
+    wall = AM.resample(np.array(m.wall, float), 0.5)
     others = [(np.array(SHIP[0]), 9.0), (np.array(MONUMENT[0]), 4.0), (np.array(SIGN[0]), 5.0),
               (np.array(LIFEGUARD_NEAR), 6.0)] + [(np.array((x, y)), r) for x, y, r in keep]
+    palms = ["CoconutPalm_A", "CoconutPalm_B", "CoconutPalm_C"]
+    placed = []
+    dropped = 0
 
-    def ok(x, y, crown, spacing):
-        if not AM.inside(np.array([x]), np.array([y]), park)[0] or not AM.inside(np.array([x]), np.array([y]), m.land)[0]:
+    def ok(p):
+        x, y = float(p[0]), float(p[1])
+        if not AM.inside(np.array([x]), np.array([y]), m.park)[0] or not AM.inside(np.array([x]), np.array([y]), m.land)[0]:
             return False
-        if AM.dist(np.array([x]), np.array([y]), m.wall)[0] < 9.0:
+        if AM.in_facility(x, y, margin=1.0, skip=TREE_OK_FACILITIES):
             return False
-        if AM.in_facility(x, y, margin=crown * 0.5):
+        if any(math.hypot(c[0] - x, c[1] - y) < r + 1.0 for c, r in others):
             return False
-        for line in paths:
-            if np.min(np.hypot(line[:, 0] - x, line[:, 1] - y)) < 2.6:
-                return False
-        for c, r in others:
-            if math.hypot(c[0] - x, c[1] - y) < r + crown * 0.5:
-                return False
-        for px, py, sp in placed:
-            if math.hypot(px - x, py - y) < max(sp, spacing) * 0.8:
-                return False
-        return True
+        return all(math.hypot(px - x, py - y) >= TREE_GAP for px, py in placed)
 
-    def put(model, x, y, spacing, scale=None):
-        sc.mesh(model, g, (x, y, AM.LAWN - 0.05), rnd.uniform(0, 360), scale or rnd.uniform(0.85, 1.12))
-        placed.append((x, y, spacing))
-
-    for (x, y), model, scale in FEATURE_TREES:
-        put(model, x, y, 12.0, scale)
-    for (x, y) in SOTETSU:
-        if not AM.in_facility(x, y, margin=0.8):
-            sc.mesh("Sotetsu", g, (x, y, AM.LAWN - 0.05), rnd.uniform(0, 360), rnd.uniform(0.9, 1.15))
-    (cx, cy), az, (hl, hw) = AM.PARK_FACILITIES["ArahaCourts"]
-    al, ac = heading(az), heading(az + 90.0)
-    for k in range(-4, 5):
-        p = np.array((cx, cy)) + ac * (hw + 1.6) + al * (k * COURT_ROW)
-        model = "Kobateishi_A" if k % 2 else "Terihaboku"
-        if ok(p[0], p[1], CROWN[model] * 0.6, COURT_ROW):
-            put(model, p[0], p[1], COURT_ROW)
-    for (x0, x1, y0, y1), spacing, weights in TREE_ZONES:
-        models = list(weights)
-        w = np.array([weights[k] for k in models], float)
-        w /= w.sum()
-        tries = int((x1 - x0) * (y1 - y0) / spacing ** 2 * 6)
-        for _ in range(tries):
-            x, y = rnd.uniform(x0, x1), rnd.uniform(y0, y1)
-            model = models[int(np.searchsorted(np.cumsum(w), rnd.random()))]
-            if ok(x, y, CROWN[model], spacing):
-                put(model, x, y, spacing)
-    print(f"  公園の木 {len(placed)} 本")
+    for x, y, r, kind in load_trees():
+        p = np.array([x, y], float)
+        if kind == "palm":
+            p = push_away(p, wall, PALM_WALL_CLEAR)
+            model, scale = rnd.choice(palms), rnd.uniform(0.9, 1.15)
+        else:
+            if AM.dist(np.array([x]), np.array([y]), m.wall)[0] < TREE_WALL_CLEAR:
+                dropped += 1
+                continue
+            for line in paths:
+                p = push_away(p, line, FOOTWAY_CLEAR)
+            model = tree_species(r, rnd)
+            scale = float(np.clip(r / CROWN[model], *TREE_SCALE))
+        if not ok(p):
+            dropped += 1
+            continue
+        sc.mesh(model, pg if kind == "palm" else g, (p[0], p[1], AM.LAWN - 0.05), rnd.uniform(0, 360), scale)
+        placed.append((float(p[0]), float(p[1])))
+    print(f"  公園の木とヤシ {len(placed)} 本（置かなかった点 {dropped}）")
 
 
 def place_vegetation(sc, m, field, rnd):
     g = sc.group("Vegetation")
-    # 遊歩道の陸側の縁に沿ったヤシ並木
-    line = AM.offset_line(m.wall, -5.8, step=0.5, passes=200)
-    acc = arc(line)
-    s = 4.0
-    palms = ["CoconutPalm_A", "CoconutPalm_B", "CoconutPalm_C"]
     sign = np.array(SIGN[0])
-    while s < acc[-1] - 4.0:
-        p = at(line, acc, s)
-        if np.hypot(*(p - sign)) > 6.0:
-            sc.mesh(rnd.choice(palms), g, (p[0], p[1], AM.LAWN - 0.05), rnd.uniform(0, 360), rnd.uniform(0.9, 1.15))
-        s += rnd.uniform(8.0, 10.5)
-    # 突堤の付け根と看板のまわりの低木
+    # 突堤の付け根と看板のまわりの低木（ヤシ並木は place_trees が航空写真の位置に立てる）
     for (x, y), model in (((143.0, 281.0), "Adan_A"), ((145.5, 291.0), "Adan_B"), ((-60.0, -330.0), "Adan_A"),
                           ((-52.0, -326.0), "Adan_B"), ((sign[0] + 3.0, sign[1] - 3.0), "Hibiscus_A"),
                           ((sign[0] + 3.0, sign[1] + 3.5), "Bougainvillea_A")):
