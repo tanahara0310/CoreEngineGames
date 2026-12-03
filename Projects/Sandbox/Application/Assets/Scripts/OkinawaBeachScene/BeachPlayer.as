@@ -37,13 +37,13 @@ class BeachPlayer : ScriptComponent
     [Range(1.0f, 30.0f)] [Tooltip("進む向きへ体を回す速さ rad/s")]
     float turnSpeed = 12.0f;
 
-    [Range(0.0f, 1.5f)] [Tooltip("入れる水の深さ m（水面は y=0。泳げるときは使わない）")]
+    [Range(0.0f, 1.5f)] [Tooltip("入れる水の深さ m（水面は y=0。泳げるときは、ならした水位からの深さがここを越えると波紋を弱め始める）")]
     float maxWaterDepth = 0.45f;
 
     [Tooltip("深い所で泳ぐ（model に Swim / Tread のクリップが要る）")]
     bool canSwim = false;
 
-    [Range(0.6f, 2.0f)] [Tooltip("泳ぎ始める水の深さ m（これより 0.2m 浅くなると立つ）")]
+    [Range(0.6f, 2.0f)] [Tooltip("泳ぎ始める水の深さ m（水面の高さを 8 秒ならした水位から測る。これより 0.2m 浅くなると立ち、切り替えてから 1 秒は戻さない）")]
     float swimDepth = 1.2f;
 
     [Range(0.2f, 6.0f)] [Tooltip("泳ぐ速さ m/s")]
@@ -63,6 +63,12 @@ class BeachPlayer : ScriptComponent
 
     [Range(0.0f, 1.5f)] [Tooltip("Swim のクリップのとき、足元を地面より下げてよい深さ m（Tread のときは 0.2m）")]
     float swimFloorDrop = 0.6f;
+
+    [Range(0.0f, 1.0f)] [Tooltip("泳いでいるとき、体を波の面の傾きに合わせる割合（立ち泳ぎはこの半分）")]
+    float swimTiltFollow = 1.0f;
+
+    [Range(0.0f, 45.0f)] [Tooltip("波に合わせて体を傾ける最大の角度 度")]
+    float swimTiltMax = 25.0f;
 
     [Range(0.1f, 2.0f)] [Tooltip("1m 進むあいだに上れる高さ m")]
     float maxClimb = 0.8f;
@@ -113,6 +119,16 @@ class BeachPlayer : ScriptComponent
     private float lastGround_ = 0.0f;
     private float heightLift_ = 0.0f;
     private float floorDrop_ = 0.2f;
+    private float waterDepth_ = 0.0f;
+    private float meanLevel_ = 0.0f;
+    private bool levelKnown_ = false;
+    private float cameraHeight_ = 0.0f;
+    private bool cameraKnown_ = false;
+    private float switchHold_ = 0.0f;
+    private Vector3 waveNormal_ = Vector3(0.0f, 1.0f, 0.0f);
+    private float tiltWeight_ = 0.0f;
+    private float modelYaw_ = 0.0f;
+    private bool modelKnown_ = false;
 
     void Start()
     {
@@ -133,7 +149,7 @@ class BeachPlayer : ScriptComponent
         Walk(dt);
         UpdateClip();
         if (controlled_) {
-            PlaceCamera();
+            PlaceCamera(dt);
         }
     }
 
@@ -187,6 +203,10 @@ class BeachPlayer : ScriptComponent
         lastGround_ = ground;
         swimming_ = false;
         heightLift_ = 0.0f;
+        waterDepth_ = meanLevel_ - ground;
+        switchHold_ = 0.0f;
+        tiltWeight_ = 0.0f;
+        cameraKnown_ = false;
         yaw_ = facing;
         cameraYaw_ = facing;
         owner.transform.rotation = Vector3(0.0f, yaw_, 0.0f);
@@ -221,6 +241,10 @@ class BeachPlayer : ScriptComponent
         if (emitter_ !is null && emitter_.exists && !rippleKnown_) {
             rippleStrength_ = emitter_.strength;
             rippleKnown_ = true;
+        }
+        if (model !is null && !modelKnown_) {
+            modelYaw_ = model.transform.rotation.y;
+            modelKnown_ = true;
         }
 
         yaw_ = owner.transform.rotation.y;
@@ -313,7 +337,7 @@ class BeachPlayer : ScriptComponent
             here = swimming_ ? lastGround_ : before.y - footOffset;
         }
         // 泳いでいる間は、立てる深さに立っているものとして上れる高さを測る
-        const float from = swimming_ ? Max(here, -swimDepth) : here;
+        const float from = swimming_ ? Max(here, meanLevel_ - swimDepth) : here;
 
         // 立てない所へは進まない。斜めに当たったら、立てる向きの成分だけ進む
         const Vector3 step = Restrict(before, moveDirection_ * (speed_ * dt), from);
@@ -344,6 +368,9 @@ class BeachPlayer : ScriptComponent
             yaw_ = TurnToward(yaw_, atan2(moveDirection_.x, moveDirection_.z), (swimming_ ? swimTurnSpeed : turnSpeed) * dt);
             owner.transform.rotation = Vector3(0.0f, yaw_, 0.0f);
         }
+        if (canSwim) {
+            TiltModel(dt);
+        }
     }
 
     // ===== 泳ぎ =====
@@ -352,17 +379,34 @@ class BeachPlayer : ScriptComponent
     private float FloatHeight(float dt, float ground, float previousHeight)
     {
         float surface = 0.0f;
+        Vector3 normal = Vector3(0.0f, 1.0f, 0.0f);
         if (probe_ !is null && probe_.exists && probe_.inWater) {
             surface = probe_.surfaceHeight;
+            normal = probe_.surfaceNormal;
+            if (!levelKnown_) {
+                surface_ = surface;
+                meanLevel_ = surface;
+                levelKnown_ = true;
+            }
         }
-        surface_ = Lerp(surface_, surface, Min(1.0f, dt * 6.0f));
+        surface_ = Lerp(surface_, surface, Min(1.0f, dt * 10.0f));
+        meanLevel_ = Lerp(meanLevel_, surface, Min(1.0f, dt / 8.0f));
+        waveNormal_ = Normalize(Lerp(waveNormal_, normal, Min(1.0f, dt * 4.0f)));
         lastGround_ = ground;
 
+        // 水面の高さを 8 秒ならした水位から地面までの深さで、泳ぐか立つかを決める（切り替えたら 1 秒は戻さない）
+        waterDepth_ = meanLevel_ - ground;
+        switchHold_ = Max(0.0f, switchHold_ - dt);
         const bool wasSwimming = swimming_;
-        if (!swimming_ && ground < -swimDepth) {
-            swimming_ = true;
-        } else if (swimming_ && ground > -(swimDepth - 0.2f)) {
-            swimming_ = false;
+        if (switchHold_ <= 0.0f) {
+            if (!swimming_ && waterDepth_ > swimDepth) {
+                swimming_ = true;
+            } else if (swimming_ && waterDepth_ < swimDepth - 0.2f) {
+                swimming_ = false;
+            }
+            if (swimming_ != wasSwimming) {
+                switchHold_ = 1.0f;
+            }
         }
 
         // 足元を地面より下げてよい深さを、Swim のクリップの間は swimFloorDrop、それ以外は 0.2m へ寄せる
@@ -381,20 +425,76 @@ class BeachPlayer : ScriptComponent
         if (heightLift_ != 0.0f) {
             heightLift_ = Approach(heightLift_, 0.0f, Max(0.3f, abs(heightLift_) * 3.0f) * dt);
         }
-        ApplyRipple(ground);
+        ApplyRipple();
         return height + heightLift_;
     }
 
-    // 波紋の強さを、足元の深さが maxWaterDepth で元の強さ、swimDepth 以上で swimRippleScale 倍になるよう滑らかに変える
-    private void ApplyRipple(float ground)
+    // 波紋の強さを、ならした水位からの深さが maxWaterDepth で元の強さ、swimDepth 以上で swimRippleScale 倍になるよう滑らかに変える
+    private void ApplyRipple()
     {
         if (emitter_ is null || !emitter_.exists) {
             return;
         }
         const float span = Max(0.01f, swimDepth - maxWaterDepth);
-        const float t = Clamp((-ground - maxWaterDepth) / span, 0.0f, 1.0f);
+        const float t = Clamp((waterDepth_ - maxWaterDepth) / span, 0.0f, 1.0f);
         const float blend = t * t * (3.0f - 2.0f * t);
         emitter_.strength = rippleStrength_ * Lerp(1.0f, swimRippleScale, blend);
+    }
+
+    // 泳いでいる間は、見た目の人型を足元から swimWaterLine の点を中心に回して、波の面の傾きへ合わせる
+    private void TiltModel(float dt)
+    {
+        if (model is null) {
+            return;
+        }
+        float target = 0.0f;
+        if (swimming_) {
+            target = clip_ == "Tread" ? swimTiltFollow * 0.5f : swimTiltFollow;
+        }
+        tiltWeight_ = Approach(tiltWeight_, target, 2.0f * dt);
+
+        // 波の面の向きを、プレイヤーから見た向き（前が +z・右が +x）に直す
+        const float s = sin(yaw_);
+        const float c = cos(yaw_);
+        const Vector3 wave = Vector3(waveNormal_.x * c - waveNormal_.z * s, waveNormal_.y, waveNormal_.x * s + waveNormal_.z * c);
+        Vector3 up = Normalize(Lerp(Vector3(0.0f, 1.0f, 0.0f), wave, tiltWeight_));
+        // 傾きは swimTiltMax 度までに抑える
+        const float maxTilt = swimTiltMax * 3.14159265f / 180.0f;
+        if (up.y < cos(maxTilt)) {
+            const float side = Max(0.0001f, Length(Vector3(up.x, 0.0f, up.z)));
+            up = Vector3(up.x / side * sin(maxTilt), cos(maxTilt), up.z / side * sin(maxTilt));
+        }
+        const float pitch = asin(Clamp(up.z, -1.0f, 1.0f));
+        const float roll = atan2(-up.x, up.y);
+        model.transform.rotation = TiltedRotation(modelYaw_, pitch, roll);
+        // 足元から swimWaterLine の点が動かないよう、回した分だけ置き直す
+        model.transform.position = Vector3(-swimWaterLine * up.x, swimWaterLine * (1.0f - up.y) - footOffset, -swimWaterLine * up.z);
+    }
+
+    // y 軸まわり baseYaw の後に、親の x 軸まわり pitch・親の z 軸まわり roll と回す向きを、Transform のオイラー角（x・y・z の順に回す）に直す
+    private Vector3 TiltedRotation(float baseYaw, float pitch, float roll)
+    {
+        const float c = cos(baseYaw);
+        const float s = sin(baseYaw);
+        const float ca = cos(pitch);
+        const float sa = sin(pitch);
+        const float cb = cos(roll);
+        const float sb = sin(roll);
+        const float m00 = c * cb - s * sa * sb;
+        const float m01 = c * sb + s * sa * cb;
+        const float m02 = -s * ca;
+        const float m10 = -ca * sb;
+        const float m11 = ca * cb;
+        const float m12 = sa;
+        const float m20 = s * cb + c * sa * sb;
+        const float m21 = s * sb - c * sa * cb;
+        const float m22 = c * ca;
+        const float x = atan2(m12, m22);
+        const float y = atan2(-m02, sqrt(m00 * m00 + m01 * m01));
+        const float sx = sin(x);
+        const float cx = cos(x);
+        const float z = atan2(sx * m20 - cx * m10, cx * m11 - sx * m21);
+        return Vector3(x, y, z);
     }
 
     private Vector3 Restrict(const Vector3 &in from, const Vector3 &in step, float here)
@@ -484,17 +584,25 @@ class BeachPlayer : ScriptComponent
     }
 
     // カメラの構図はオブジェクトの Transform が持つので、そちらへ書く
-    private void PlaceCamera()
+    private void PlaceCamera(float dt)
     {
         if (cameraObject is null) {
             return;
         }
-        const Vector3 target = owner.transform.position + Vector3(0.0f, lookHeight, 0.0f);
+        // 泳いでいる間は、カメラの高さを体の上下より遅らせて追わせ、波で上下する体が画面でわかるようにする
+        const Vector3 body = owner.transform.position;
+        if (!canSwim || !cameraKnown_) {
+            cameraHeight_ = body.y;
+            cameraKnown_ = true;
+        } else {
+            cameraHeight_ = Lerp(cameraHeight_, body.y, Min(1.0f, dt * (swimming_ ? 1.5f : 12.0f)));
+        }
+        const Vector3 target = Vector3(body.x, cameraHeight_ + lookHeight, body.z);
         const float flat = cos(cameraPitch_);
         Vector3 eye = target - Vector3(sin(cameraYaw_) * flat, -sin(cameraPitch_), cos(cameraYaw_) * flat) * cameraDistance;
 
-        // 砂と水面より下へは潜らせない
-        float floorHeight = 0.0f;
+        // 砂と水面より下へは潜らせない（泳げるときの水面は、体の所の波の高さ）
+        float floorHeight = canSwim ? surface_ : 0.0f;
         float ground;
         if (GroundAt(eye.x, eye.z, ground)) {
             floorHeight = Max(floorHeight, ground);
