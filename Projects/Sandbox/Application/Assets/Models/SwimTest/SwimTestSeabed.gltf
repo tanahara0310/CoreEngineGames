@@ -1,0 +1,119 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "make_swim_scene.py"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "SwimTestSeabed"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "SwimTestSeabed",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1,
+            "TEXCOORD_0": 2
+          },
+          "indices": 3,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "Sand",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.72,
+          0.64,
+          0.48,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.95
+      }
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "SwimTestSeabed.bin",
+      "byteLength": 320800
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 69540,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 69540,
+      "byteLength": 69540,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 139080,
+      "byteLength": 46360,
+      "target": 34962
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 185440,
+      "byteLength": 135360,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 5795,
+      "type": "VEC3",
+      "min": [
+        -70.0,
+        -4.0,
+        -30.0
+      ],
+      "max": [
+        24.0,
+        0.9,
+        30.0
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 5795,
+      "type": "VEC3"
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5126,
+      "count": 5795,
+      "type": "VEC2"
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5125,
+      "count": 33840,
+      "type": "SCALAR"
+    }
+  ]
+}

@@ -3,6 +3,7 @@ using namespace CoreEngine;
 // 沖縄の砂浜を歩き回るプレイヤー
 // 足元は高さの表に合わせ、物との当たりはキャラクタコントローラで解く。カメラは後ろから追う
 // 広い表と建物の輪郭を渡すと、細かい表の外ではそちらを引き、輪郭の中へは入らない
+// canSwim をオンにすると、深い所では水面に浮いて泳ぐ（水面の高さは同じオブジェクトの WaterProbe から取る）
 [DisplayName("沖縄の砂浜：プレイヤー")]
 class BeachPlayer : ScriptComponent
 {
@@ -36,8 +37,32 @@ class BeachPlayer : ScriptComponent
     [Range(1.0f, 30.0f)] [Tooltip("進む向きへ体を回す速さ rad/s")]
     float turnSpeed = 12.0f;
 
-    [Range(0.0f, 1.5f)] [Tooltip("入れる水の深さ m（水面は y=0）")]
+    [Range(0.0f, 1.5f)] [Tooltip("入れる水の深さ m（水面は y=0。泳げるときは使わない）")]
     float maxWaterDepth = 0.45f;
+
+    [Tooltip("深い所で泳ぐ（model に Swim / Tread のクリップが要る）")]
+    bool canSwim = false;
+
+    [Range(0.6f, 2.0f)] [Tooltip("泳ぎ始める水の深さ m（これより 0.2m 浅くなると立つ）")]
+    float swimDepth = 1.2f;
+
+    [Range(0.2f, 6.0f)] [Tooltip("泳ぐ速さ m/s")]
+    float swimSpeed = 1.1f;
+
+    [Range(0.2f, 12.0f)] [Tooltip("ダッシュの入力で泳ぐ速さ m/s")]
+    float swimFastSpeed = 1.8f;
+
+    [Range(0.5f, 20.0f)] [Tooltip("泳いでいるとき、進む向きへ体を回す速さ rad/s")]
+    float swimTurnSpeed = 3.5f;
+
+    [Range(0.5f, 2.5f)] [Tooltip("Swim / Tread のクリップで水面に来る高さ（足元から）m")]
+    float swimWaterLine = 1.4f;
+
+    [Range(0.0f, 1.0f)] [Tooltip("泳ぎ始める深さで WaterRippleEmitter の波紋の強さに掛ける割合（maxWaterDepth の深さから滑らかに下げる）")]
+    float swimRippleScale = 0.25f;
+
+    [Range(0.0f, 1.5f)] [Tooltip("Swim のクリップのとき、足元を地面より下げてよい深さ m（Tread のときは 0.2m）")]
+    float swimFloorDrop = 0.6f;
 
     [Range(0.1f, 2.0f)] [Tooltip("1m 進むあいだに上れる高さ m")]
     float maxClimb = 0.8f;
@@ -78,6 +103,16 @@ class BeachPlayer : ScriptComponent
     private float cameraPitch_ = 0.3f;
     private string clip_ = "Idle";
     private bool controlled_ = true;
+
+    private WaterProbe@ probe_;
+    private WaterRippleEmitter@ emitter_;
+    private float rippleStrength_ = 1.0f;
+    private bool rippleKnown_ = false;
+    private bool swimming_ = false;
+    private float surface_ = 0.0f;
+    private float lastGround_ = 0.0f;
+    private float heightLift_ = 0.0f;
+    private float floorDrop_ = 0.2f;
 
     void Start()
     {
@@ -127,6 +162,12 @@ class BeachPlayer : ScriptComponent
         return actualSpeed_;
     }
 
+    // 泳いでいるか
+    bool IsSwimming() const
+    {
+        return swimming_;
+    }
+
     // 足元の高さの表を引く（表の外と地面の無い所は false）
     bool GroundHeight(float x, float z, float &out height)
     {
@@ -143,6 +184,9 @@ class BeachPlayer : ScriptComponent
         owner.transform.position = Vector3(x, ground + footOffset, z);
         speed_ = 0.0f;
         actualSpeed_ = 0.0f;
+        lastGround_ = ground;
+        swimming_ = false;
+        heightLift_ = 0.0f;
         yaw_ = facing;
         cameraYaw_ = facing;
         owner.transform.rotation = Vector3(0.0f, yaw_, 0.0f);
@@ -171,6 +215,12 @@ class BeachPlayer : ScriptComponent
         }
         if (cameraObject is null) {
             Warn("BeachPlayer: cameraObject が無いのでカメラが追いません");
+        }
+        owner.GetComponent(@probe_);
+        owner.GetComponent(@emitter_);
+        if (emitter_ !is null && emitter_.exists && !rippleKnown_) {
+            rippleStrength_ = emitter_.strength;
+            rippleKnown_ = true;
         }
 
         yaw_ = owner.transform.rotation.y;
@@ -210,7 +260,7 @@ class BeachPlayer : ScriptComponent
         if (!GroundAt(x, z, height)) {
             return false;
         }
-        if (height < -maxWaterDepth) {
+        if (height < -maxWaterDepth && !canSwim) {
             return false;
         }
         if (height - fromHeight > maxClimb * distance + 0.02f) {
@@ -246,17 +296,27 @@ class BeachPlayer : ScriptComponent
             moveDirection_ = Normalize(forward * stick.y + right * stick.x);
         }
 
-        const float target = pressed ? (Input::IsActionPressed(InputAction::Sprint) ? runSpeed : walkSpeed) : 0.0f;
+        const bool fast = Input::IsActionPressed(InputAction::Sprint);
+        float target = 0.0f;
+        if (pressed) {
+            if (swimming_) {
+                target = fast ? swimFastSpeed : swimSpeed;
+            } else {
+                target = fast ? runSpeed : walkSpeed;
+            }
+        }
         speed_ = Approach(speed_, target, acceleration * dt);
 
         const Vector3 before = owner.transform.position;
         float here;
         if (!GroundAt(before.x, before.z, here)) {
-            here = before.y - footOffset;
+            here = swimming_ ? lastGround_ : before.y - footOffset;
         }
+        // 泳いでいる間は、立てる深さに立っているものとして上れる高さを測る
+        const float from = swimming_ ? Max(here, -swimDepth) : here;
 
         // 立てない所へは進まない。斜めに当たったら、立てる向きの成分だけ進む
-        const Vector3 step = Restrict(before, moveDirection_ * (speed_ * dt), here);
+        const Vector3 step = Restrict(before, moveDirection_ * (speed_ * dt), from);
         if (controller_ !is null && controller_.exists) {
             controller_.Move(step);
         } else {
@@ -266,20 +326,75 @@ class BeachPlayer : ScriptComponent
         Vector3 after = owner.transform.position;
         const float moved = Length(Vector3(after.x - before.x, 0.0f, after.z - before.z));
         float ground;
-        if (!CanStand(after.x, after.z, here, moved, ground)) {
+        if (!CanStand(after.x, after.z, from, moved, ground)) {
             after = before;
             ground = here;
         }
-        owner.transform.position = Vector3(after.x, ground + footOffset, after.z);
+        float height = ground + footOffset;
+        if (canSwim) {
+            height = FloatHeight(dt, ground, before.y);
+        }
+        owner.transform.position = Vector3(after.x, height, after.z);
 
         const float measured = Length(Vector3(after.x - before.x, 0.0f, after.z - before.z)) / dt;
         actualSpeed_ = Lerp(actualSpeed_, measured, Min(1.0f, dt * 12.0f));
 
         // 進む向きへ体を回す
         if (speed_ > 0.05f) {
-            yaw_ = TurnToward(yaw_, atan2(moveDirection_.x, moveDirection_.z), turnSpeed * dt);
+            yaw_ = TurnToward(yaw_, atan2(moveDirection_.x, moveDirection_.z), (swimming_ ? swimTurnSpeed : turnSpeed) * dt);
             owner.transform.rotation = Vector3(0.0f, yaw_, 0.0f);
         }
+    }
+
+    // ===== 泳ぎ =====
+
+    // 深さで泳ぐか立つかを決め、カプセルの中心の高さを返す（泳いでいる間は水面に浮かせる）
+    private float FloatHeight(float dt, float ground, float previousHeight)
+    {
+        float surface = 0.0f;
+        if (probe_ !is null && probe_.exists && probe_.inWater) {
+            surface = probe_.surfaceHeight;
+        }
+        surface_ = Lerp(surface_, surface, Min(1.0f, dt * 6.0f));
+        lastGround_ = ground;
+
+        const bool wasSwimming = swimming_;
+        if (!swimming_ && ground < -swimDepth) {
+            swimming_ = true;
+        } else if (swimming_ && ground > -(swimDepth - 0.2f)) {
+            swimming_ = false;
+        }
+
+        // 足元を地面より下げてよい深さを、Swim のクリップの間は swimFloorDrop、それ以外は 0.2m へ寄せる
+        floorDrop_ = Approach(floorDrop_, (swimming_ && clip_ != "Tread") ? swimFloorDrop : 0.2f, 0.5f * dt);
+
+        float height = ground + footOffset;
+        if (swimming_) {
+            // 足元を水面から swimWaterLine 下に置く。下限は地面の floorDrop_ 下
+            height = Max(surface_ - swimWaterLine, ground - floorDrop_) + footOffset;
+        }
+
+        // 泳ぐ・立つが切り替わった高さの差は、切り替わる前の高さから寄せていく
+        if (swimming_ != wasSwimming) {
+            heightLift_ = previousHeight - height;
+        }
+        if (heightLift_ != 0.0f) {
+            heightLift_ = Approach(heightLift_, 0.0f, Max(0.3f, abs(heightLift_) * 3.0f) * dt);
+        }
+        ApplyRipple(ground);
+        return height + heightLift_;
+    }
+
+    // 波紋の強さを、足元の深さが maxWaterDepth で元の強さ、swimDepth 以上で swimRippleScale 倍になるよう滑らかに変える
+    private void ApplyRipple(float ground)
+    {
+        if (emitter_ is null || !emitter_.exists) {
+            return;
+        }
+        const float span = Max(0.01f, swimDepth - maxWaterDepth);
+        const float t = Clamp((-ground - maxWaterDepth) / span, 0.0f, 1.0f);
+        const float blend = t * t * (3.0f - 2.0f * t);
+        emitter_.strength = rippleStrength_ * Lerp(1.0f, swimRippleScale, blend);
     }
 
     private Vector3 Restrict(const Vector3 &in from, const Vector3 &in step, float here)
@@ -311,8 +426,21 @@ class BeachPlayer : ScriptComponent
             return;
         }
         const float runLine = (walkSpeed + runSpeed) * 0.5f;
+        const bool swimClip = clip_ == "Swim" || clip_ == "Tread";
         string next = clip_;
-        if (clip_ == "Idle") {
+        if (swimming_) {
+            if (clip_ == "Swim") {
+                if (actualSpeed_ < 0.15f) { next = "Tread"; }
+            } else if (clip_ == "Tread") {
+                if (actualSpeed_ > 0.3f) { next = "Swim"; }
+            } else {
+                next = actualSpeed_ > 0.3f ? "Swim" : "Tread";
+            }
+        } else if (swimClip) {
+            if (actualSpeed_ > runLine) { next = "Run"; }
+            else if (actualSpeed_ > 0.35f) { next = "Walk"; }
+            else { next = "Idle"; }
+        } else if (clip_ == "Idle") {
             if (actualSpeed_ > runLine) { next = "Run"; }
             else if (actualSpeed_ > 0.35f) { next = "Walk"; }
         } else if (clip_ == "Walk") {
@@ -322,9 +450,14 @@ class BeachPlayer : ScriptComponent
             if (actualSpeed_ < 0.2f) { next = "Idle"; }
             else if (actualSpeed_ < runLine - 0.1f) { next = "Walk"; }
         }
-        // 切り替えは変わったときだけ（同じ名前を渡し続けると毎回頭から再生し直す）
-        if (next != clip_ && animator_.SwitchWithBlend(next, blendTime, true)) {
+        // 切り替えは変わったときだけ（同じ名前を渡し続けると毎回頭から再生し直す）。泳ぎとの行き来は 0.4 秒以上かけて混ぜる
+        const float blend = (swimClip || swimming_) ? Max(blendTime, 0.4f) : blendTime;
+        if (next != clip_ && animator_.SwitchWithBlend(next, blend, true)) {
             clip_ = next;
+        }
+        // Swim は進む速さ ÷ swimSpeed の速さで再生する
+        if (canSwim) {
+            animator_.speed = clip_ == "Swim" ? Clamp(actualSpeed_ / swimSpeed, 0.7f, 1.8f) : 1.0f;
         }
     }
 

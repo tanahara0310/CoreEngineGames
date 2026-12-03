@@ -1,0 +1,41 @@
+{
+    "active": true,
+    "components": [
+        {
+            "enabled": true,
+            "parameters": {
+                "parent": null,
+                "rotate": [
+                    0.2,
+                    -1.5707964,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ],
+                "translate": [
+                    14.0,
+                    3.0,
+                    0.0
+                ]
+            },
+            "type": "Transform"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "farClip": 20000.0,
+                "fov": 55.0,
+                "isMainCamera": true,
+                "nearClip": 0.1,
+                "projection": 0
+            },
+            "type": "Camera"
+        }
+    ],
+    "id": "ff949442718a4462",
+    "name": "MainCamera",
+    "order": 1
+}

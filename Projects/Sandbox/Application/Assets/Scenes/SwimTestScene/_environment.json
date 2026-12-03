@@ -1,0 +1,15 @@
+{
+    "r.Atmosphere.SkyAmbientScale": 0.51,
+    "r.AutoExposure.Enabled": true,
+    "r.AutoExposure.MaxEV": 7.5,
+    "r.Bloom.Intensity": 0.948,
+    "r.Bloom.SoftKnee": 0.351,
+    "r.LensFlare.Enabled": false,
+    "r.TimeOfDay.Advance": false,
+    "r.Wind.Direction": [
+        0.72198826,
+        0.6919054
+    ],
+    "r.Wind.Speed": 13.0,
+    "version": "1.0"
+}

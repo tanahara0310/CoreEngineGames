@@ -71,6 +71,7 @@
                 },
                 "cameraPitchSpeed": 1.5,
                 "cameraTurnSpeed": 2.5,
+                "canSwim": true,
                 "footOffset": 0.9,
                 "groundData": {
                     "guid": "12935c1c-d99c-55a3-ba28-2a280e9a4f45",
@@ -84,6 +85,13 @@
                 },
                 "mouseSensitivity": 0.005,
                 "runSpeed": 3.5,
+                "swimDepth": 1.2,
+                "swimFastSpeed": 1.8,
+                "swimFloorDrop": 0.6,
+                "swimRippleScale": 0.25,
+                "swimSpeed": 1.1,
+                "swimTurnSpeed": 3.5,
+                "swimWaterLine": 1.4,
                 "turnSpeed": 12.0,
                 "walkSpeed": 1.4,
                 "wideGroundData": {
@@ -92,6 +100,16 @@
                 }
             },
             "type": "BeachPlayer"
+        },
+        {
+            "enabled": true,
+            "parameters": {},
+            "type": "WaterProbe"
+        },
+        {
+            "enabled": true,
+            "parameters": {},
+            "type": "WaterRippleEmitter"
         }
     ],
     "id": "333dc56ddffd8ea0",

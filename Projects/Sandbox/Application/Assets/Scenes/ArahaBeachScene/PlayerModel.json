@@ -41,6 +41,14 @@
                     {
                         "name": "Run",
                         "sourceName": "Run"
+                    },
+                    {
+                        "name": "Swim",
+                        "sourceName": "Swim"
+                    },
+                    {
+                        "name": "Tread",
+                        "sourceName": "Tread"
                     }
                 ],
                 "model": "Application/Assets/Models/XBot/XBot.gltf"
