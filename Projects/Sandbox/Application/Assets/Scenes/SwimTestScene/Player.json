@@ -1,0 +1,110 @@
+{
+    "active": true,
+    "components": [
+        {
+            "enabled": true,
+            "parameters": {
+                "parent": null,
+                "rotate": [
+                    0.0,
+                    4.712389,
+                    0.0
+                ],
+                "scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ],
+                "translate": [
+                    8.0,
+                    1.3556,
+                    0.0
+                ]
+            },
+            "type": "Transform"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "shapes": [
+                    {
+                        "enabled": true,
+                        "height": 1.8,
+                        "layer": "Player",
+                        "offset": [
+                            0.0,
+                            0.0,
+                            0.0
+                        ],
+                        "radius": 0.35,
+                        "static": false,
+                        "trigger": false,
+                        "type": "Capsule"
+                    }
+                ]
+            },
+            "type": "Collider"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "skinWidth": 0.02,
+                "slopeLimit": 45.0,
+                "stepOffset": 0.3,
+                "useGravity": false
+            },
+            "type": "CharacterController"
+        },
+        {
+            "enabled": true,
+            "parameters": {
+                "acceleration": 14.0,
+                "blendTime": 0.2,
+                "blockerRadius": 0.35,
+                "cameraDistance": 5.0,
+                "cameraObject": {
+                    "ref": "ff949442718a4462"
+                },
+                "cameraPitchSpeed": 1.5,
+                "cameraTurnSpeed": 2.5,
+                "canSwim": true,
+                "footOffset": 0.9,
+                "groundData": {
+                    "guid": "73ea8041-968f-4307-ad21-920ebd465070",
+                    "path": "Application/Assets/Data/SwimTest/SwimTestGround.json"
+                },
+                "lookHeight": 0.65,
+                "maxClimb": 0.8,
+                "maxWaterDepth": 0.45,
+                "model": {
+                    "ref": "4a0e36f55c1743fa"
+                },
+                "mouseSensitivity": 0.005,
+                "runSpeed": 3.5,
+                "swimDepth": 1.2,
+                "swimFastSpeed": 1.8,
+                "swimFloorDrop": 0.6,
+                "swimRippleScale": 0.25,
+                "swimSpeed": 1.1,
+                "swimTurnSpeed": 3.5,
+                "swimWaterLine": 1.4,
+                "turnSpeed": 12.0,
+                "walkSpeed": 1.4
+            },
+            "type": "BeachPlayer"
+        },
+        {
+            "enabled": true,
+            "parameters": {},
+            "type": "WaterProbe"
+        },
+        {
+            "enabled": true,
+            "parameters": {},
+            "type": "WaterRippleEmitter"
+        }
+    ],
+    "id": "bd7e51a1f2fd41c0",
+    "name": "Player",
+    "order": 4
+}

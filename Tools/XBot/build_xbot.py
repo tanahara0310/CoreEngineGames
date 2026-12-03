@@ -1,13 +1,16 @@
-"""Mixamo の X Bot（FBX）を glTF にし、待機・歩き・走りのアニメーションを付ける（Blender で流す）
+"""Mixamo の X Bot（FBX）を glTF にし、待機・歩き・走り・泳ぎ・立ち泳ぎのアニメーションを付ける（Blender で流す）
 
     blender -b --factory-startup --python Tools/XBot/build_xbot.py -- "<X Bot.fbx>"
+    blender -b --factory-startup --python Tools/XBot/build_xbot.py -- Tools/XBot/XBot.blend
 
 出力:
   - Projects/Sandbox/Application/Assets/Models/XBot/XBot.gltf（と XBot.bin）
-      骨（mixamorig:* の 65 本）と皮膚の重みは FBX のまま。アニメーションは Idle（6 秒）・Walk（0.9 秒）・Run（0.7 秒）の 3 本で、
-      どれもその場で足踏みする形（腰は前へ進まない）。Walk は 1.4m/s、Run は 3.5m/s で進んだときに足が滑らない歩幅にしてある
+      骨（mixamorig:* の 65 本）と皮膚の重みは FBX のまま。アニメーションは Idle（6 秒）・Walk（0.9 秒）・Run（0.7 秒）・
+      Swim（1.5 秒）・Tread（2 秒）の 5 本で、どれもその場で動く形（腰は前へ進まない）。Walk は 1.4m/s、Run は 3.5m/s で
+      進んだときに足が滑らない歩幅にしてある。Swim（クロール）と Tread（立ち泳ぎ）は足元から SWIM_WATER_LINE の高さを水面として作ってある
   - Tools/XBot/XBot.blend
-      書き出す前の Blender のシーン（3 本のアクションを NLA に並べてある）
+      書き出す前の Blender のシーン（5 本のアクションを NLA に並べてある）
+.blend を渡したときは、その中の骨とメッシュをそのまま使い、アクションだけ作り直す。
 骨の cm 単位と Z 上の回転は骨へ焼き込み、骨の根は単位行列にする。正面は glTF の +Z（Blender の -Y）。
 姿勢は 30fps の毎コマを計算して打つ。脚は足首の通り道から 2 本の骨の IK で解き、腰は踏んでいる足に届く高さまで下げる。
 """
@@ -22,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 if not ARGS:
-    raise SystemExit('使い方: blender -b --factory-startup --python Tools/XBot/build_xbot.py -- "<X Bot.fbx>"')
+    raise SystemExit('使い方: blender -b --factory-startup --python Tools/XBot/build_xbot.py -- "<X Bot.fbx か XBot.blend>"')
 SRC = ARGS[0]
 OUT_GLTF = os.path.join(REPO, "Projects", "Sandbox", "Application", "Assets", "Models", "XBot", "XBot.gltf")
 OUT_BLEND = os.path.join(HERE, "XBot.blend")
@@ -33,45 +36,63 @@ def P(name):
     return "mixamorig:" + name
 
 
+def clear_animation(arm):
+    if arm.animation_data:
+        arm.animation_data_clear()
+    for action in list(bpy.data.actions):
+        bpy.data.actions.remove(action)
+    for pb in arm.pose.bones:
+        pb.matrix_basis = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+
+
+def import_fbx(path):
+    """FBX を読み、骨の根の単位と回転を焼き込んで、体と関節のメッシュを 1 つにまとめる"""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = FPS
+    bpy.ops.import_scene.fbx(filepath=path)
+
+    arm = next(o for o in scene.objects if o.type == 'ARMATURE')
+    meshes = [o for o in scene.objects if o.type == 'MESH']
+    clear_animation(arm)
+
+    # 骨の根の cm 単位と回転を骨と頂点へ焼き込む
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in [arm] + meshes:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    bpy.context.view_layer.update()
+
+    # 体と関節の 2 つのメッシュを 1 つにまとめる（材質は 2 つのまま）
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in meshes:
+        o.select_set(True)
+    mesh_obj = next(o for o in meshes if 'Surface' in o.name)
+    bpy.context.view_layer.objects.active = mesh_obj
+    bpy.ops.object.join()
+    mesh_obj.name = "XBot_Mesh"
+    mesh_obj.data.name = "XBot_Mesh"
+    arm.name = "XBot"
+    arm.data.name = "XBot_Skeleton"
+    for material in mesh_obj.data.materials:
+        material.name = "XBot_Joints" if 'Joints' in material.name else "XBot_Body"
+    return scene, arm, mesh_obj
+
+
+def open_blend(path):
+    """前に書き出した .blend を開き、骨とメッシュはそのままでアクションと NLA を消す"""
+    bpy.ops.wm.open_mainfile(filepath=path)
+    arm = bpy.data.objects["XBot"]
+    clear_animation(arm)
+    return bpy.context.scene, arm, bpy.data.objects["XBot_Mesh"]
+
+
 # ---- 読み込み ----
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
+scene, arm, mesh_obj = open_blend(SRC) if SRC.lower().endswith(".blend") else import_fbx(SRC)
 scene.render.fps = FPS
-bpy.ops.import_scene.fbx(filepath=SRC)
-
-arm = next(o for o in scene.objects if o.type == 'ARMATURE')
-meshes = [o for o in scene.objects if o.type == 'MESH']
-
-if arm.animation_data:
-    arm.animation_data_clear()
-for action in list(bpy.data.actions):
-    bpy.data.actions.remove(action)
-for pb in arm.pose.bones:
-    pb.matrix_basis = Matrix.Identity(4)
-bpy.context.view_layer.update()
-
-# 骨の根の cm 単位と回転を骨と頂点へ焼き込む
-bpy.ops.object.select_all(action='DESELECT')
-for o in [arm] + meshes:
-    o.select_set(True)
-bpy.context.view_layer.objects.active = arm
-bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-bpy.context.view_layer.update()
-
-# 体と関節の 2 つのメッシュを 1 つにまとめる（材質は 2 つのまま）
-bpy.ops.object.select_all(action='DESELECT')
-for o in meshes:
-    o.select_set(True)
-mesh_obj = next(o for o in meshes if 'Surface' in o.name)
-bpy.context.view_layer.objects.active = mesh_obj
-bpy.ops.object.join()
-mesh_obj.name = "XBot_Mesh"
-mesh_obj.data.name = "XBot_Mesh"
-arm.name = "XBot"
-arm.data.name = "XBot_Skeleton"
-for material in mesh_obj.data.materials:
-    material.name = "XBot_Joints" if 'Joints' in material.name else "XBot_Body"
 
 # ---- 骨の休み姿勢 ----
 
@@ -200,11 +221,16 @@ def arms_pose(Q, c, swing_l, swing_r, elbow_l, elbow_r, curl, clav):
         Q[P(name + "Arm")] = lean(-swing) @ bank((c["arm_down"] - clav) * sx) @ rot(LEFT, c.get("arm_in", 0.0))
         Q[P(name + "ForeArm")] = turn(-elbow * sx)
         Q[P(name + "Hand")] = bank(c.get("wrist", 0.0) * sx)
-        for finger, spread in (("Index", 1.0), ("Middle", 1.05), ("Ring", 1.1), ("Pinky", 1.15)):
-            for j, k in ((1, 0.8), (2, 1.0), (3, 0.8)):
-                Q[P(name + "Hand" + finger + str(j))] = bank(curl * k * spread * sx)
-        for j, k in ((1, 0.25), (2, 0.35), (3, 0.35)):
-            Q[P(name + "HandThumb" + str(j))] = bank(curl * k * sx) @ turn(curl * 0.3 * k * sx)
+        fingers(Q, name, sx, curl)
+
+
+def fingers(Q, name, sx, curl):
+    """指を curl 度ずつ握る側へ曲げる"""
+    for finger, spread in (("Index", 1.0), ("Middle", 1.05), ("Ring", 1.1), ("Pinky", 1.15)):
+        for j, k in ((1, 0.8), (2, 1.0), (3, 0.8)):
+            Q[P(name + "Hand" + finger + str(j))] = bank(curl * k * spread * sx)
+    for j, k in ((1, 0.25), (2, 0.35), (3, 0.35)):
+        Q[P(name + "HandThumb" + str(j))] = bank(curl * k * sx) @ turn(curl * 0.3 * k * sx)
 
 
 def spine_pose(Q, yaw, roll, lean_deg, breath=0.0, head_yaw=0.0, head_pitch=0.0, counter=1.7):
@@ -293,6 +319,125 @@ def idle_clip():
     return pose
 
 
+# ---- 泳ぎ ----
+
+SWIM_WATER_LINE = 1.40   # 泳ぎと立ち泳ぎで水面に来る高さ（足元から）
+SWIM_T = 1.5
+SWIM_PULL = 0.6          # 片腕の 1 周期のうち水をかく割合
+TREAD_T = 2.0
+
+ARM_D = {k: HEAD[P(n + "ForeArm")] - HEAD[P(n + "Arm")] for k, (n, _) in SIDES.items()}
+FORE_D = {k: HEAD[P(n + "Hand")] - HEAD[P(n + "ForeArm")] for k, (n, _) in SIDES.items()}
+
+
+def chest_of(Q):
+    return Q[HIPS] @ Q[P("Spine")] @ Q[P("Spine1")] @ Q[P("Spine2")]
+
+
+def head_to(Q, target, share=0.4):
+    """首と頭で、頭を腰の外から見た向き target へ向ける"""
+    correction = chest_of(Q).inverted() @ target
+    neck = Quaternion().slerp(correction, share)
+    Q[P("Neck")] = neck
+    Q[P("Head")] = neck.inverted() @ correction
+
+
+def arm_aim(Q, key, d, b, bend, twist=0.0, wrist=0.0, curl=0.0):
+    """上腕を胸から見た向き d へ向け、肘を b の側へ bend 度曲げる（twist は前腕と手を半分ずつ腕の向きの周りにひねる角度）"""
+    name, sx = SIDES[key]
+    u = d.normalized()
+    b = perp(b, u)
+    upper = align(ARM_D[key], FWD, u, b)
+    beta = math.radians(bend)
+    f = u * math.cos(beta) + b * math.sin(beta)
+    fb = -u * math.sin(beta) + b * math.cos(beta)
+    fore = align(FORE_D[key], FWD, f, fb) @ rot(LEFT, twist * 0.5)
+    Q[P(name + "Arm")] = Q.get(P(name + "Shoulder"), Quaternion()).inverted() @ upper
+    Q[P(name + "ForeArm")] = upper.inverted() @ fore
+    Q[P(name + "Hand")] = rot(LEFT, twist * 0.5) @ bank(wrist * sx)
+    fingers(Q, name, sx, curl)
+
+
+def swim_arm(phi, sx):
+    """クロールの片腕の 1 周期（phi = 0 で手が頭の先の水へ入る）。胸から見た上腕の向き・肘を曲げる側・曲げ角・鎖骨
+
+    肘を曲げる側は、腕の回る向き（正で手が先に行く）と体の外側の間の角度 side_angle で決める。
+    """
+    side = LEFT * sx
+    if phi < SWIM_PULL:
+        u = phi / SWIM_PULL
+        a = math.pi * (1 - math.cos(math.pi * u)) / 2
+        lat = keyed([(0, 0.12), (0.4, -0.02), (0.75, 0.12), (1.0, 0.22)], u)
+        bend = keyed([(0, 10.0), (0.3, 90.0), (0.6, 50.0), (0.78, 0.0), (1.0, 0.0)], u)
+        side_angle = 90.0 * smooth((u - 0.78) / 0.22)
+        lift = 1.0
+    else:
+        u = (phi - SWIM_PULL) / (1 - SWIM_PULL)
+        a = math.pi * (1 + (1 - math.cos(math.pi * u)) / 2)
+        lat = keyed([(0, 0.22), (0.5, 0.75), (1.0, 0.12)], u)
+        lift = keyed([(0, 1.0), (0.3, 0.35), (0.7, 0.35), (1.0, 1.0)], u)
+        bend = keyed([(0, 0.0), (0.1, 5.0), (0.55, 100.0), (1.0, 10.0)], u)
+        side_angle = keyed([(0, 90.0), (0.15, 90.0), (0.5, 55.0), (0.85, 0.0)], u)
+    d = (UP * math.cos(a) + FWD * (math.sin(a) * lift) + side * lat).normalized()
+    ahead = perp(-UP * math.sin(a) + FWD * math.cos(a), d)
+    outward = d.cross(ahead) * sx
+    psi = math.radians(side_angle)
+    reach = 0.5 + 0.5 * math.cos(a)
+    return dict(d=d, b=ahead * math.cos(psi) + outward * math.sin(psi), bend=bend,
+                elevate=20.0 * reach, protract=10.0 * reach)
+
+
+def swim_clip():
+    """クロール（t = 0 で左手が水へ入り、右手は半周期遅れ）。体を伏せて、背中が SWIM_WATER_LINE に来る高さに置く"""
+    def pose(t):
+        two = 2 * math.pi
+        Q = {}
+        roll = 35.0 * math.sin(two * (t - 0.05))
+        hips = Vector((0.0, 0.02, SWIM_WATER_LINE - 0.06 + 0.012 * math.sin(two * 2 * t)))
+        Q[HIPS] = lean(84.0) @ turn(-0.5 * roll)
+        for bone, share in ((P("Spine"), 0.3), (P("Spine1"), 0.3), (P("Spine2"), 0.4)):
+            Q[bone] = turn(-0.5 * roll * share) @ lean(3.0 * share)
+        breath = 55.0 * keyed([(0.0, 0.0), (0.6, 0.0), (0.78, 1.0), (0.95, 0.0)], t)
+        head_to(Q, lean(62.0) @ turn(-0.5 * roll + breath))
+        for key, (name, sx) in SIDES.items():
+            arm = swim_arm((t + (0.0 if key == "L" else 0.5)) % 1.0, sx)
+            Q[P(name + "Shoulder")] = bank(-arm["elevate"] * sx) @ turn(-arm["protract"] * sx)
+            arm_aim(Q, key, arm["d"], arm["b"], arm["bend"], -90.0, wrist=8.0, curl=8.0)
+            kick = two * (3 * t + (0.0 if key == "L" else 0.5))
+            Q[P(name + "UpLeg")] = rot(LEFT, -7.0 + 7.0 * math.sin(kick)) @ turn(4.0 * sx)
+            Q[P(name + "Leg")] = rot(LEFT, 6.0 + 6.0 * math.sin(kick - 0.9))
+            Q[P(name + "Foot")] = rot(LEFT, 40.0 + 6.0 * math.sin(kick - 0.8))
+            Q[P(name + "ToeBase")] = rot(LEFT, 10.0)
+        return dict(Q=Q, hips=hips)
+    return pose
+
+
+def tread_clip():
+    """立ち泳ぎ。体を起こして肩の少し下を SWIM_WATER_LINE にし、腕は水の中で前後にかき、脚は交互に輪を描いて蹴る"""
+    def pose(t):
+        two = 2 * math.pi
+        Q = {}
+        hips = HEAD[HIPS] + UP * (0.03 + 0.015 * math.sin(two * 4 * t))
+        Q[HIPS] = lean(4.0) @ turn(3.0 * math.sin(two * t))
+        for bone, share in ((P("Spine"), 0.3), (P("Spine1"), 0.3), (P("Spine2"), 0.4)):
+            Q[bone] = turn(-3.0 * math.sin(two * t) * share) @ lean(4.0 * share)
+        head_to(Q, turn(6.0 * math.sin(two * t + 0.8)) @ lean(-6.0))
+        scull = math.sin(two * 2 * t)
+        for key, (name, sx) in SIDES.items():
+            side = LEFT * sx
+            sweep = turn(-20.0 * scull * sx)
+            Q[P(name + "Shoulder")] = bank(-4.0 * sx)
+            arm_aim(Q, key, sweep @ (side * 0.8 + FWD * 0.3 - UP * 0.5), sweep @ (FWD + UP * 0.4), 55.0,
+                    twist=-30.0 * math.cos(two * 2 * t), wrist=-5.0, curl=12.0)
+            kick = two * (2 * t + (0.0 if key == "L" else 0.5))
+            Q[P(name + "UpLeg")] = (bank(-(28.0 + 6.0 * math.sin(kick + 1.0)) * sx) @
+                                    rot(LEFT, -(55.0 + 8.0 * math.sin(kick))) @ turn(12.0 * math.sin(kick + 0.5) * sx))
+            Q[P(name + "Leg")] = rot(LEFT, 80.0 + 25.0 * math.sin(kick - 1.2))
+            Q[P(name + "Foot")] = rot(LEFT, -10.0) @ turn(-15.0 * sx)
+        return dict(Q=Q, hips=hips)
+    return pose
+
+
 # ---- 姿勢を解く ----
 
 def solve_legs(pose):
@@ -350,16 +495,18 @@ def basis_of(name, Q):
     return r.inverted() @ Q.get(name, Quaternion()) @ r
 
 
-def build(name, clip, frames, Lk):
-    """毎コマの姿勢を計算してアクションに打ち、NLA に並べる（最後のコマは最初と同じ）"""
+def build(name, clip, frames, Lk=None):
+    """毎コマの姿勢を計算してアクションに打ち、NLA に並べる（最後のコマは最初と同じ）。Lk が無い動きは脚を IK で解かない"""
     poses = [clip(f / frames) for f in range(frames)]
-    limits = [hip_limit(p, Lk) for p in poses]
-    heights = [min(p["hips"].z, lim) for p, lim in zip(poses, limits)]
-    for _ in range(2):
-        heights = [min(h, lim) for h, lim in zip(circular_smooth(heights, 1), limits)]
-    for p, h in zip(poses, heights):
-        p["hips"].z = h
-        solve_legs(p)
+    heights = [p["hips"].z for p in poses]
+    if Lk is not None:
+        limits = [hip_limit(p, Lk) for p in poses]
+        heights = [min(p["hips"].z, lim) for p, lim in zip(poses, limits)]
+        for _ in range(2):
+            heights = [min(h, lim) for h, lim in zip(circular_smooth(heights, 1), limits)]
+        for p, h in zip(poses, heights):
+            p["hips"].z = h
+            solve_legs(p)
 
     action = bpy.data.actions.new(name)
     action.use_fake_user = True
@@ -395,6 +542,8 @@ for pb in arm.pose.bones:
 build("Idle", idle_clip(), int(round(IDLE_T * FPS)), 0.99)
 build("Walk", gait_clip(WALK), int(round(WALK["T"] * FPS)), WALK["Lk"])
 build("Run", gait_clip(RUN), int(round(RUN["T"] * FPS)), RUN["Lk"])
+build("Swim", swim_clip(), int(round(SWIM_T * FPS)))
+build("Tread", tread_clip(), int(round(TREAD_T * FPS)))
 
 for pb in arm.pose.bones:
     pb.matrix_basis = Matrix.Identity(4)
